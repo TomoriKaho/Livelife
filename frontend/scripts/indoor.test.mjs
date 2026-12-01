@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount } from '../src/pages/map/indoor.ts';
+
+const catalog = JSON.parse(await readFile(new URL('../src/assets/maps/indoor.json', import.meta.url), 'utf8'));
+const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
+const second = campus.buildings.find(item => item.id === '240825557');
+
+test('official pilot has stable identities, traceable historical scope and diagram coordinates', () => {
+  const building = buildingIndoor(second);
+  assert.equal(building.detail, 'room');
+  assert.deepEqual(building.floors.map(item => item.level), [1, 2, 3, 4, 5]);
+  assert.deepEqual(building.floors[0].rooms.map(item => item.label), ['101', '102', '105', '106', '107', '109']);
+  assert.ok(building.floors.slice(1).every(item => item.rooms.length === 0 && item.detail === 'floor'));
+  const [source] = indoorSources(building);
+  assert.equal(source.publishedAt, '2007-09-08');
+  assert.equal(source.currentVerified, false);
+  assert.equal(source.imageSha256.length, 64);
+  assert.equal(building.floors[0].plan.georeferenced, false);
+  const ids = new Set();
+  for (const entry of catalog.buildings) {
+    assert.ok(campus.buildings.some(item => item.id === entry.buildingId));
+    for (const floor of entry.floors) {
+      assert.ok(!ids.has(floor.id)); ids.add(floor.id);
+      for (const room of floor.rooms) {
+        assert.ok(!ids.has(room.id)); ids.add(room.id);
+        assert.ok(room.polygon.length >= 3);
+        for (const [x, y] of [...room.polygon, room.labelPoint]) {
+          assert.ok(Number.isFinite(x) && Number.isFinite(y));
+          assert.ok(x >= 0 && x <= floor.plan.viewBox[2] && y >= 0 && y <= floor.plan.viewBox[3]);
+        }
+      }
+    }
+  }
+});
+
+test('room positions match curated aliases only, never infer a floor from room digits', () => {
+  const position = resolveIndoorLocation(second, { room: '１０１' });
+  assert.equal(position.room.label, '101');
+  assert.equal(position.floor.level, 1);
+  assert.equal(resolveIndoorLocation(second, { room: '208' }).status, 'building');
+  assert.equal(resolveIndoorLocation(second, { room: '101/102' }).room, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '二层' }).status, 'conflict');
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '二层' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '地下1层' }).room, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '999', floor: '第二层' }).floor.level, 2);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '一层' }).room.label, '101');
+});
+
+test('unverified building has no pretend floors; external appearance profiles cannot opt in', () => {
+  assert.equal(buildingIndoor({ id: '444991872', levels: 4 }).floors.length, 0);
+  assert.equal(buildingIndoor({ id: 'unknown' }).detail, 'building');
+  for (const levels of [-1, 0, 1.5, 100000, NaN]) assert.equal(buildingIndoor({ id: 'unknown', levels }).floors.length, 0);
+  const reported = { id: 'reported', levels: 3 };
+  assert.equal(buildingIndoor(reported).detail, 'floor');
+  assert.equal(resolveIndoorLocation(reported, { room: '301' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(reported, { floor: '三层' }).floor.level, 3);
+  assert.equal(resolveIndoorLocation(reported, { floor: '地下三层' }).floor, undefined);
+  assert.equal(resolveIndoorLocation({ id: 'tall', levels: 12 }, { floor: '十二层' }).floor.level, 12);
+});
+
+test('same room number cannot link an activity into another building', () => {
+  const other = { id: 'different-building', levels: 5 };
+  assert.equal(resolveIndoorLocation(other, { room: '101' }).room, undefined);
+  assert.equal(resolveIndoorLocation(other, { room: '101' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(second, null).floor, undefined);
+});
+
+test('partial floor catalogs do not pretend to establish contiguous 3D levels', () => {
+  const building = buildingIndoor(second);
+  assert.equal(floorGeometryCount(building), 5);
+  assert.equal(floorGeometryCount({ ...building, floorsComplete: false, floors: [building.floors[0]] }), 0);
+  assert.equal(floorGeometryCount({ ...building, floors: [building.floors[2]] }), 0);
+  assert.equal(floorGeometryCount({ ...building, floors: [building.floors[0], building.floors[2]] }), 0);
+});

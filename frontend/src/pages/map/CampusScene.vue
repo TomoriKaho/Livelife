@@ -6,12 +6,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import campus from '../../assets/maps/campus.json';
 import { center, constrainToBoundary } from './geometry.mjs';
 import { accuracyRadius, buildingsAtDeviceLocation } from './device-location.mjs';
-import { venues } from './demo.js';
+import { buildingIndoor, floorGeometryCount } from './indoor';
 import { initialView } from './view.mjs';
 import { mapPalette } from './map-palette.mjs';
 import { createBuilding, profileFor, footprintShape, extrudeFootprint } from './architecture.mjs';
 import { createVegetation, createWater } from './landscape.mjs';
-import { insideFootprint } from './rings.mjs';
 import { pencilMaterial, pencilEdge } from './pencil-material.mjs';
 import { storeysInput, applyStoreysData, transitionModel, animateModel } from './storeys.mjs';
 import { createStoreysWorker } from './storeys-worker';
@@ -50,15 +49,10 @@ function disposeGroup(group) {
 }
 function cacheInterior(model, building) {
   const profile = model.userData.profile, levels = model.userData.storeys;
-  if (model.userData.floorItems) return;
+  if (!model?.userData.storeys || model.userData.floorItems) return;
   const [cx, cz] = center(building.points), xs = building.points.map(p => p[0]), zs = building.points.map(p => p[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
   const width = maxX - minX, length = maxZ - minZ, gap = Math.max(16, Math.max(width, length, 45) * .42);
-  const cell = Math.max(9, Math.min(width, length) / 4), cells = [];
-  for (let x = minX + cell * .7; x < maxX - cell * .4; x += cell * 1.15)
-    for (let z = minZ + cell * .7; z < maxZ - cell * .4; z += cell * 1.15)
-      if ([[-.42, -.42], [.42, -.42], [.42, .42], [-.42, .42]].every(([dx, dz]) => insideFootprint([x + cell * dx, z + cell * dz], building))) cells.push([x, z]);
-  if (!cells.length && insideFootprint([cx, cz], building)) cells.push([cx, cz]);
   const items = [];
   for (const level of levels) {
     const f = level.userData.floor, interior = new THREE.Group(); interior.visible = false; level.add(interior);
@@ -66,15 +60,6 @@ function cacheInterior(model, building) {
     const slab = new THREE.Mesh(extrudeFootprint(building, .35), pencilMaterial({ color: '#f4ecd8', transparent: true }));
     slab.position.y = .05; slab.receiveShadow = true; slab.userData = { building: building.id, floor: f };
     pencilEdge(slab, { opacity: .48 }); interior.add(slab);
-    const pitch = profile.height / levels.length, wallHeight = Math.min(2, pitch * .42);
-    cells.forEach(([x, z], i) => {
-      const room = new THREE.Mesh(new THREE.BoxGeometry(cell * .78, .16, cell * .78), pencilMaterial({ color: '#e0deca', transparent: true }));
-      room.position.set(x, .55, z); room.userData = { building: building.id, floor: f, roomIndex: i }; pencilEdge(room, { opacity: .35 }); interior.add(room);
-      [[0, -.39, cell * .78, .4], [-.39, 0, .4, cell * .78], [.39, 0, .4, cell * .78]].forEach(([dx, dz, w, d]) => {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(w, wallHeight, d), pencilMaterial({ color: '#e9debc', transparent: true }));
-        wall.position.set(x + cell * dx, .65 + wallHeight / 2, z + cell * dz); wall.userData = { building: building.id, floor: f }; interior.add(wall);
-      });
-    });
     items.push({ level, slab, floor: f, x: maxX + 8, z: cz, events: [] });
   }
   const roof = model.userData.parts.find(p => p.userData.role === 'roof');
@@ -107,7 +92,14 @@ function expand() {
     fly(target.clone().add(new THREE.Vector3(68, 58, 100)), target); return;
   }
   cacheInterior(focusedModel, building);
-  floorMeshes = focusedModel.userData.floorItems;
+  floorMeshes = focusedModel.userData.floorItems || [];
+  if (!floorMeshes.length) {
+    const target = new THREE.Vector3(cx, focusedModel.userData.profile.height / 2, cz);
+    const xs = building.points.map(point => point[0]), zs = building.points.map(point => point[1]);
+    const radius = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), focusedModel.userData.profile.height) / 2;
+    const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
+    fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(radius / Math.sin(fitAngle))), target); return;
+  }
   updateActivities(); highlight();
   transitionModel(focusedModel, 1, now, reducedMotion ? 0 : 1050);
   const target = new THREE.Vector3(cx, focusedModel.userData.focusHeight * .48, cz);
@@ -126,8 +118,7 @@ function updateActivities() {
   invalidate();
   for (const item of floorMeshes) {
     item.events = props.activities.filter(a => a.building === props.selected && a.floor === item.floor);
-    for (const room of item.level.userData.interior.children) if (room.userData.roomIndex !== undefined)
-      room.material.color.set(room.userData.roomIndex < item.events.length ? '#85bbd8' : '#e0deca');
+
   }
 }
 function hit(event) {
@@ -171,7 +162,7 @@ function tick(now) {
   needsRender = false;
   renderer.render(scene, camera);
   // DOM 标签跟随 3D 相机投影，键盘也能点击；不依赖纹理字体或外网资源。
-  labels.value = props.selected ? floorMeshes.map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events[0].room}` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
+  labels.value = props.selected ? floorMeshes.map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
     const b = buildings.find(b => b.id === v.id), c = center(b.points);
     return { id: v.id, title: v.label, count: props.activities.filter(a => a.building === v.id).length, ...coordinate(new THREE.Vector3(c[0], profileFor(b).height + 7, c[1])) };
   });
@@ -331,8 +322,9 @@ onMounted(async () => {
     storeysWorker = createStoreysWorker();
     for (const b of buildings) {
       const mesh = createBuilding(b); scene.add(mesh);
-      if (!mesh.userData.profile.scenic) {
-        const data = await storeysWorker.prepare(storeysInput(mesh, b, venues.find(v => v.id === b.id)?.floors || Math.min(6, profileFor(b).floors)));
+      const count = floorGeometryCount(buildingIndoor(b));
+      if (!mesh.userData.profile.scenic && count) {
+        const data = await storeysWorker.prepare(storeysInput(mesh, b, count));
         if (disposed) return;
         applyStoreysData(mesh, b, data);
       }
@@ -340,11 +332,6 @@ onMounted(async () => {
       await yieldToPage(); if (disposed) return;
     }
     storeysWorker.dispose(); storeysWorker = null;
-    // 四栋活动入口提前缓存室内，首点也无需临时创建这一批几何。
-    for (const venue of venues) {
-      cacheInterior(meshes.get(venue.id), buildings.find(b => b.id === venue.id));
-      await yieldToPage(); if (disposed) return;
-    }
     // 周边是实际轮廓的背景模型，合并绘制，避免增加数百次绘制调用。
     const contextGeometry = [];
     for (const b of campus.context.buildings) {

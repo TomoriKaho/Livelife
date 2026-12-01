@@ -96,6 +96,8 @@ curl 'http://127.0.0.1:18763/events?longitude=116.30452&latitude=39.98857&radius
 
 地点库当前覆盖上述燕园建筑，解析规则处理已提取的地点字段。任意文章的自动地点抽取、跨校区消歧、室内坐标和别名维护界面待后续接入。
 
+地图室内展示沿用 `place.building_id` 与 `location_resolution.room/floor`，未新增 HTTP 字段或数据库迁移。前端依据[室内资料目录](../../../../frontend/src/pages/map/MODELING.md#分级室内资料)的稳定建筑/楼层/教室标识做展示关联：已登记教室可以明确对应楼层；未登记房间不根据首位数字推层，显式楼层与登记教室冲突时不落图，原始地点文字仍保留。历史图的相对坐标不回写 `information_places`，建筑 WGS84 坐标及 `precision=building/site` 保持原语义，不提升为室内定位精度。当前无真实课程/空闲教室数据，活动列表为空不表示教室空闲。
+
 ### 对齐 #82 的设备位置接口
 
 [`DeviceLocation`](../../schemas/location.py) 对齐 [#82 的 `CurrentLocation`](https://github.com/TomoriKaho/Livelife/blob/f397902b9ccfcc1ae087c363172c04de422714c5/frontend/src/platform/location.ts)。坐标为 WGS-84，沿用 `latitude`、`longitude`、米制 `accuracy`、Unix 毫秒 `timestamp` 和可选 `heading`。设备位置仅用于本次查询，存储的是活动所关联的地点。
