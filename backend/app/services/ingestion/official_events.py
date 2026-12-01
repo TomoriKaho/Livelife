@@ -157,7 +157,37 @@ def parse_article(source: str, url: str, html: str, fetched_at: datetime) -> Inf
     )
 
 
-def collect(manifest: Path, output: Path) -> list[InformationInput]:
+def parse_source_article(
+    source: str, url: str, html: str, fetched_at: datetime
+) -> InformationInput:
+    """Article-only input: do not require or preselect the first event's fields."""
+    host, name = SOURCES[source]
+    if urlsplit(url).scheme != "https" or urlsplit(url).hostname != host:
+        raise ValueError("URL is not an allowed direct publisher")
+    document = ArticleHTML()
+    document.feed(html)
+    title = document.meta.get("ArticleTitle", "").strip()
+    body = ArticleHTML(ARTICLE_CLASSES[source])
+    body.feed(html)
+    if not title or title == "null" or not body.text:
+        raise ValueError("Missing article title/container; cannot claim complete source text")
+    return InformationInput(
+        platform=f"pku_{source}",
+        source_id=Path(urlsplit(url).path).stem,
+        source_url=url,
+        source_name=name,
+        title=title,
+        content=body.text,
+        fetched_at=fetched_at,
+        raw_payload={
+            "parser_version": "pku-source-article-v1",
+            "text_scope": "article_containers",
+            "html_sha256": hashlib.sha256(html.encode()).hexdigest(),
+        },
+    )
+
+
+def collect(manifest: Path, output: Path, *, for_agent=False) -> list[InformationInput]:
     entries = json.loads(manifest.read_text(encoding="utf-8"))
     if not 1 <= len(entries) <= 20:
         raise ValueError("Choose 1–20 article URLs per batch")
@@ -182,7 +212,8 @@ def collect(manifest: Path, output: Path) -> list[InformationInput]:
                 fetched = datetime.now(UTC)
                 digest = hashlib.sha256(html.encode()).hexdigest()
                 (output / f"{digest}.html").write_text(html, encoding="utf-8")
-                record = parse_article(source, url, html, fetched)
+                parse = parse_source_article if for_agent else parse_article
+                record = parse(source, url, html, fetched)
                 records.append(record)
                 print(f"Collected {source}: {record.title}")
             except (ValueError, httpx.HTTPError) as exc:
@@ -210,17 +241,51 @@ def main():
         "--import-records", type=Path, help="Replay previously collected records without network"
     )
     parser.add_argument("--write", action="store_true", help="Explicitly import into DATABASE_URL")
+    parser.add_argument(
+        "--agent", action="store_true", help="Use automatic Agent splitting with --write"
+    )
     args = parser.parse_args()
+    if args.agent and not args.write:
+        parser.error("--agent requires --write")
     records = (
         [InformationInput.model_validate(r) for r in json.loads(args.import_records.read_text())]
         if args.import_records
-        else collect(args.manifest, args.output)
+        else collect(args.manifest, args.output, for_agent=args.agent)
     )
     if args.write:
         database = Database.from_environment()
         if database.session_factory is None:
             raise RuntimeError("Set a migrated development DATABASE_URL first")
         try:
+            if args.agent:
+                import asyncio
+
+                from app.services.content.splitting.service import SplitProcessor
+
+                with database.session_factory.begin() as session:
+                    register_places(session)
+                service = SplitProcessor(database.session_factory)
+
+                async def process_articles():
+                    return [await service.process(service.submit(row)) for row in records]
+
+                results = asyncio.run(process_articles())
+                print(
+                    json.dumps(
+                        [
+                            {
+                                "job_id": str(row["id"]),
+                                "status": row["status"],
+                                "result": row["review"],
+                            }
+                            for row in results
+                        ],
+                        ensure_ascii=True,
+                    )
+                )
+                if any(row["status"] != "published" for row in results):
+                    raise SystemExit(1)
+                return
             with database.session_factory.begin() as session:
                 register_places(session)
                 resolver = LocationResolver(session)

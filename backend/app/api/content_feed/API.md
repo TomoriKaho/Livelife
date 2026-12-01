@@ -1,5 +1,29 @@
 # 兴趣广场内容 API
 
+## 活动列表与详情
+
+`GET /content/activities` 和 `GET /content/activities/{identity}` 为公开只读接口，不需要登录；地图、日历、收藏使用同一活动 UUID。不提供处理或管理 HTTP 入口。来源关系与自动化边界以[拆分契约](../../services/content/README.md#单篇文章的多活动拆分与自动重处理108)为主要来源。
+
+列表采用 `InformationQuery` 字段，完整类型见 OpenAPI：默认 limit=50、最大100，offset非负，按获取时间、UUID倒序。服务端强制 activity_objects_only=true、exclude_activities=false，不能借此读取文章列表。events_only=true 可进一步要求明确开始时刻和地图地点。关键词、平台、来源、时间和半径过滤沿用统一查询；时刻窗口仍要求明确开始时刻，只有日期/完全未知时间的活动可在不指定时刻窗口时读取，不臆测全天时段。返回 `{"items":[<ActivityDetail>],"next_offset":null}`，空结果不回退样例。
+
+详情结构如下，仅展示关键字段，information完整字段见OpenAPI/Information Schema：
+
+```json
+{
+  "information":{"id":"<活动UUID>","title":"星空讲座","content":"本活动选中的原文事实"},
+  "group_id":"<同组场次UUID>",
+  "attendance":"offline",
+  "registration_text":"报名：无需预约",
+  "sources":[{"article_id":"<文章UUID>","platform":"pku_library","source_id":"<文章来源ID>","source_url":"https://example.com/article","title":"每周活动合集","processing_job_id":"<任务UUID>","evidence":{"source_span":[0,50]}}]
+}
+```
+
+content仅承载本活动选中事实，不代表完整文章；可包含显式声明适用于本场的公共说明，不能因同组而串用其他场次的事实。source_url指向实际来源。source_span为关联处理任务原文中的 Unicode 码点区间 `[start,end)`，不是 UTF-16、字节或 HTML 偏移，不能套用到更新后的正文；字段quote及任务快照一起构成证据。存在公共信息时 evidence.shared_context 保存公共字段及独立 source_span，inherit_shared_fields 表示本场声明继承的字段；normalization_notices 记录缺少年份/完整日期导致统一时间字段保留 null 等原因。活动ID不随数组顺序改变，同一场混合线上线下为一条，不同场次各有ID并可共用group_id。attendance为offline/online/hybrid/unknown，registration_text为原文文字或null，不自动访问其链接。
+
+缺失字段保留null。尚未接管的旧单活动也可读取，group_id=null、attendance=unknown、sources=[]，不补造处理证据。不存在或不可用返回404，非法UUID/查询返回422，数据库未配置返回503；成功响应禁止缓存。移除活动排除公开列表和检索，已有收藏保留最小不可用快照。本接口不代表#102前端详情已接入。
+
+对已拆分文章，`GET /content/articles`只展示原文一次、排除子活动投影，旧记录保持兼容。
+
 ## GET /content/articles
 
 公开、只读，无需登录；直接复用已入库的信息，不需要模型、推荐或画像配置。仅允许导入可公开分发的内容，当前信息表没有逐条可见性字段，不应导入私有信息。

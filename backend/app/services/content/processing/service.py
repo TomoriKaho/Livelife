@@ -378,7 +378,13 @@ class Processor:
         try:
             output, usage = await asyncio.wait_for(self.model.extract(source), self.model.timeout)
             phase = "parse_output"
-            if getattr(self.model, "selects_spans", False):
+            if getattr(self.model, "splits_events", False):
+                from app.services.content.splitting.contract import SplitSelection, validate_split
+
+                phase = "validate_split_evidence"
+                selection = SplitSelection.model_validate_json(output)
+                result = validate_split(selection, source)
+            elif getattr(self.model, "selects_spans", False):
                 from app.services.content.processing.selection import Selection, convert_selection
 
                 selection = Selection.model_validate_json(output)
@@ -386,19 +392,20 @@ class Processor:
                 candidate = convert_selection(selection, source)
             else:
                 candidate = Candidate.model_validate_json(output)
-            phase = "validate_evidence"
-            proposed = validate_candidate(candidate, source)
-            phase = "resolve_location"
-            with self.sessions() as s:
-                location = LocationResolver(s).resolve(proposed.activity_location)
-            result = {
-                "candidate": candidate.model_dump(mode="json"),
-                "selection": selection.model_dump(mode="json") if selection else None,
-                "proposed": proposed.model_dump(mode="json"),
-                "missing_fields": [f for f in FIELDS if getattr(candidate, f) is None],
-                "location_resolution": location.model_dump(mode="json"),
-                "review_required": True,
-            }
+            if not getattr(self.model, "splits_events", False):
+                phase = "validate_evidence"
+                proposed = validate_candidate(candidate, source)
+                phase = "resolve_location"
+                with self.sessions() as s:
+                    location = LocationResolver(s).resolve(proposed.activity_location)
+                result = {
+                    "candidate": candidate.model_dump(mode="json"),
+                    "selection": selection.model_dump(mode="json") if selection else None,
+                    "proposed": proposed.model_dump(mode="json"),
+                    "missing_fields": [f for f in FIELDS if getattr(candidate, f) is None],
+                    "location_resolution": location.model_dump(mode="json"),
+                    "review_required": True,
+                }
         except ModelFailure as exc:
             error, usage = str(exc), exc.usage
         except TimeoutError:
@@ -411,6 +418,18 @@ class Processor:
             if isinstance(exc, ValidationError):
                 # Never save raw invalid output, input values, arbitrary messages or ctx.
                 allowed = set(Candidate.model_fields) | {"quote", "value"}
+                if getattr(self.model, "splits_events", False):
+                    from app.services.content.splitting.contract import (
+                        EventSelection,
+                        SharedContext,
+                        SplitSelection,
+                    )
+
+                    allowed |= (
+                        set(SplitSelection.model_fields)
+                        | set(EventSelection.model_fields)
+                        | set(SharedContext.model_fields)
+                    )
                 structure_errors = [
                     {
                         "field": ".".join(
@@ -473,6 +492,8 @@ class Processor:
                     .values(updated_at=datetime.now(UTC))
                 )
                 job = s.get(ProcessingJob, job_id)
+                if job and job.version.startswith("article-activities-"):
+                    raise ProcessingError("automatic_split_workflow_required")
                 if job and job.status == "published":
                     return UUID(job.review["information_id"])
                 if locked.rowcount != 1:

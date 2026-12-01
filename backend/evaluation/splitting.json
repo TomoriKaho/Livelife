@@ -1,0 +1,73 @@
+{
+  "description": "固定中文合成公开文章；不存在真实活动、参与者或报名入口。",
+  "cases": [
+    {
+      "id": "weekly-v1",
+      "source_id": "weekly",
+      "title": "每周活动预告（合成验收）",
+      "content": "宇宙探索讲座。活动日期：2026年11月30日，19:00开始，21:00结束。地点：测试报告厅A。线下活动。报名截止：2026年11月29日18:00。报名入口：https://example.org/star 。\n音乐工作坊。活动日期：2026年12月1日，具体时刻另行通知。地点：测试报告厅B。线下活动，无需报名。\n数据入门分享会。活动日期：2026年12月2日，14:00开始，16:00结束。线上直播，不设线下会场。报名：免费登记后获取直播链接。",
+      "expected": [
+        {"anchor":"宇宙探索讲座","date":"2026-11-30","start":"2026-11-30T19:00:00+08:00","end":"2026-11-30T21:00:00+08:00","location":"测试报告厅A","attendance":"offline","registration_contains":"https://example.org/star","deadline":"2026-11-29T18:00:00+08:00"},
+        {"anchor":"音乐工作坊","date":"2026-12-01","start":null,"end":null,"location":"测试报告厅B","attendance":"offline","registration_contains":"无需报名"},
+        {"anchor":"数据入门分享会","date":"2026-12-02","start":"2026-12-02T14:00:00+08:00","end":"2026-12-02T16:00:00+08:00","location":null,"attendance":"online","registration_contains":"免费登记"}
+      ]
+    },
+    {
+      "id":"weekly-v2",
+      "source_id":"weekly",
+      "title":"每周活动预告（合成验收）",
+      "content":"数据入门分享会。活动日期：2026年12月2日，14:00开始，16:00结束。线上直播，不设线下会场。报名：免费登记后获取直播链接。\n宇宙探索专题讲座（原名宇宙探索讲座）。活动日期：2026年11月30日，19:00开始，21:00结束。地点：测试报告厅A。线下活动。报名截止：2026年11月29日18:00。报名入口：https://example.org/star 。\n校园摄影交流会。活动日期：2026年12月5日，15:00开始，结束时间未知。地点：测试报告厅B。线下活动，无需报名。\n修订说明：原音乐工作坊条目已从本周预告中移除。",
+      "expected":[
+        {"anchor":"宇宙探索专题讲座","same_as":"weekly-v1:宇宙探索讲座","date":"2026-11-30","start":"2026-11-30T19:00:00+08:00","end":"2026-11-30T21:00:00+08:00","location":"测试报告厅A","attendance":"offline"},
+        {"anchor":"数据入门分享会","same_as":"weekly-v1:数据入门分享会","date":"2026-12-02","start":"2026-12-02T14:00:00+08:00","end":"2026-12-02T16:00:00+08:00","location":null,"attendance":"online"},
+        {"anchor":"校园摄影交流会","date":"2026-12-05","start":"2026-12-05T15:00:00+08:00","end":null,"location":"测试报告厅B","attendance":"offline"}
+      ],
+      "removed":["weekly-v1:音乐工作坊"]
+    },
+    {
+      "id":"single-multiparagraph",
+      "source_id":"single",
+      "title":"低碳校园公开课",
+      "content":"低碳校园公开课将于2026年12月6日10:00在测试报告厅A举行，11:30结束，线下参加。\n课程围绕校园节能展开，包含案例介绍与互动讨论。\n以上段落介绍的都是同一场公开课，不是另外一场。报名：免费登记即可参加。",
+      "expected":[{"anchor":"低碳校园公开课","date":"2026-12-06","start":"2026-12-06T10:00:00+08:00","end":"2026-12-06T11:30:00+08:00","location":"测试报告厅A","attendance":"offline","registration_contains":"免费登记"}]
+    },
+    {
+      "id":"shared-sessions",
+      "source_id":"sessions",
+      "title":"阅读方法工作坊",
+      "content":"阅读方法工作坊共同安排：两场均线下举办，地点为测试报告厅A，报名方式均为提前免费登记。\n上午场：2026年12月3日09:00开始，10:00结束。\n晚间场：2026年12月3日19:00开始，20:00结束。",
+      "same_group":true,
+      "expected":[
+        {"anchor":"阅读方法工作坊","date":"2026-12-03","start":"2026-12-03T09:00:00+08:00","end":"2026-12-03T10:00:00+08:00","location":"测试报告厅A","attendance":"offline","registration_contains":"免费登记"},
+        {"anchor":"阅读方法工作坊","date":"2026-12-03","start":"2026-12-03T19:00:00+08:00","end":"2026-12-03T20:00:00+08:00","location":"测试报告厅A","attendance":"offline","registration_contains":"免费登记"}
+      ]
+    },
+    {
+      "id":"missing-year",
+      "source_id":"unknown-year",
+      "title":"开放读书会",
+      "content":"开放读书会：原文写明12月5日19:00开始，但未提供年份。地点为测试报告厅B。线下参加，无需报名，结束时间未知。不得从本通知的发布时间补全年份。",
+      "expected":[{"anchor":"开放读书会","date":null,"start":null,"end":null,"location":"测试报告厅B","attendance":"offline"}]
+    },
+    {
+      "id":"ordinary-article",
+      "source_id":"ordinary",
+      "title":"校园阅读空间介绍",
+      "content":"校园阅读空间提供桌椅、书架与照明。这篇文章只介绍空间设施，没有发布讲座、聚会或其他活动安排。",
+      "expected":[]
+    },
+    {
+      "id":"ambiguous",
+      "source_id":"ambiguous",
+      "title":"两场讲座的待定安排",
+      "content":"讲座甲与讲座乙的安排尚未确定：日期为2026年12月4日，开始时刻可能是19:00或20:00，地点可能是测试报告厅A或测试报告厅B。原文没有说明哪个时间和地点对应哪场，无法确定唯一归属，请勿猜测。",
+      "blocked":true,
+      "expected":[]
+    },
+    {
+      "id":"rules-upgrade",
+      "reuse":"weekly-v2",
+      "version_suffix":"-evaluation-upgrade"
+    }
+  ]
+}

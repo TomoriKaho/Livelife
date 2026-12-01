@@ -251,4 +251,10 @@ Agent 会话置顶需升级至 `0007_agent_pins`：只添加默认未置顶字�
 
 ## 系统内部信息处理
 
+多活动使用[自动拆分与重处理流程](app/services/content/README.md#单篇文章的多活动拆分与自动重处理108)：Agent 判断数量、身份匹配和增改移除，程序校验后自动整篇事务发布，**不需要人工审批或 publish 命令**。入口为 `python -m app.services.content.splitting submit/run/show/retry/list`。官网采集使用 `--write --agent`，直接读取文章容器原文，不预选第一场活动字段。原 #101 单活动人工流程仍兼容保留。
+
+升级 `0012_article_activities` 后，文章和活动有独立身份及证据关联，旧单活动 UUID 在成功接管时保留。地图/日历继续消费同 UUID 投影；无时间或线上无地图地点的活动可通过[公开活动列表/详情](app/api/content_feed/API.md#活动列表与详情)读取，完整详情前端仍归 #102。独立库先 `uv run --locked alembic upgrade head`，模型与预算沿用已有服务端配置，无新依赖；pgvector 前提按检索说明准备。已托管文章不能直接回滚旧 API/worker，有数据时在线降级拒绝，需停写并恢复拆分前备份或使用兼容版本。
+
+专项检查 `uv run --locked pytest tests/test_activity_splitting.py tests/test_official_events.py tests/test_content_processing.py tests/test_migrations.py tests/test_merge_migrations.py`；加 `--local-postgres` 检查隔离 PostgreSQL 的并发重放。[真实模型验收](evaluation/README.md#活动拆分真实模型验收)使用固定合成文章和独立数据库，配置 `AGENT_LLM_*` 后核对数量、证据、归属与版本更新，不能把替身结果作为真实模型效果。多活动默认输出预算及覆盖规则见[处理配置](app/services/content/README.md#操作与验证)。
+
 已提供 #101 的显式原文导入、模型提取、失败筛选/诊断、显式重试、有界批量执行、缺失/冲突区分、可追溯人工回退和人工确认新增命令。它与用户聊天会话和额度隔离，复用服务端模型连接配置，不自动抓取或调度。内部契约、`CONTENT_PROCESSING_*` 配置、开发库迁移、冷启动 JSON 和重试步骤集中在[信息处理说明](app/services/content/README.md#内部-agent-信息处理101)。真实模型效果及目标环境启用情况以实际验证记录为准。

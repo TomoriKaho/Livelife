@@ -1,0 +1,62 @@
+"""Public activity read model, including undated/online events and exact source evidence."""
+
+from sqlalchemy import select
+from sqlalchemy.orm import aliased
+
+from app.db.models import ActivityRecord, ActivitySource, InformationRecord, SourceArticle
+from app.schemas.activity import ActivityDetail
+from app.schemas.information import Information
+
+
+def activity_detail(session, identity):
+    # One statement snapshot: an automatic update must not mix old activity facts
+    # with a new article's evidence between several READ COMMITTED queries.
+    parent = aliased(InformationRecord)
+    rows = session.execute(
+        select(InformationRecord, ActivityRecord, ActivitySource, SourceArticle, parent)
+        .outerjoin(ActivityRecord, ActivityRecord.id == InformationRecord.id)
+        .outerjoin(
+            ActivitySource,
+            (ActivitySource.activity_id == ActivityRecord.id) & ActivitySource.active.is_(True),
+        )
+        .outerjoin(SourceArticle, SourceArticle.id == ActivitySource.article_id)
+        .outerjoin(parent, parent.id == SourceArticle.information_id)
+        .where(InformationRecord.id == identity, InformationRecord.available.is_(True))
+        .order_by(SourceArticle.id)
+        .execution_options(populate_existing=True)
+    ).all()
+    if not rows:
+        return None
+    item = Information.model_validate(rows[0][0])
+    canonical = rows[0][1]
+    if canonical is None:
+        if not any((item.activity_date, item.activity_start_at, item.activity_location)):
+            return None
+        return ActivityDetail(
+            information=item,
+            group_id=None,
+            attendance="unknown",
+            registration_text=None,
+            sources=[],
+        )
+    if not canonical.available:
+        return None
+    return ActivityDetail(
+        information=item,
+        group_id=canonical.group_id,
+        attendance=canonical.facts.get("attendance", "unknown"),
+        registration_text=canonical.facts.get("registration_text"),
+        sources=[
+            {
+                "article_id": str(article.id),
+                "platform": article.platform,
+                "source_id": article.source_id,
+                "source_url": original.source_url,
+                "title": original.title,
+                "processing_job_id": str(link.job_id),
+                "evidence": link.evidence,
+            }
+            for _, _, link, article, original in rows
+            if link is not None
+        ],
+    )

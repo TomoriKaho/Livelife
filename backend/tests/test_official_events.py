@@ -2,9 +2,31 @@ from datetime import UTC, datetime
 
 import pytest
 
-from app.services.ingestion.official_events import parse_article
+from app.services.ingestion.official_events import parse_article, parse_source_article
 
 NOW = datetime(2026, 11, 12, tzinfo=UTC)
+
+
+def test_agent_source_does_not_require_single_event_layout_or_invent_fields():
+    html = (
+        '<meta name="ArticleTitle" content="活动合集"><nav>导航</nav>'
+        '<div class="article"><p>讲座甲，日期待定。</p>'
+        "<p>线上读书会乙，时间另行通知。</p></div><footer>页脚</footer>"
+    )
+    source = parse_source_article("library", "https://lib.pku.edu.cn/hdrl/test.htm", html, NOW)
+    assert (
+        source.source_id == "test"
+        and source.content == "讲座甲，日期待定。\n线上读书会乙，时间另行通知。"
+    )
+    assert source.activity_date is None and source.activity_location is None
+    assert "导航" not in source.content and "页脚" not in source.content
+    with pytest.raises(ValueError, match="container"):
+        parse_source_article(
+            "library",
+            "https://lib.pku.edu.cn/test.htm",
+            '<meta name="ArticleTitle" content="空文章"><p>不明布局</p>',
+            NOW,
+        )
 
 
 def article(body):

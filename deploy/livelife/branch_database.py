@@ -15,7 +15,7 @@ from .common import atomic_json, instance, owner, sha
 # Fail closed for new tables: their schema is copied, their rows are not.
 PUBLIC_TABLES = frozenset({
     "alembic_version", "information_items", "information_places",
-    "information_place_aliases",
+    "information_place_aliases", "source_articles", "activities", "activity_sources",
 })
 
 

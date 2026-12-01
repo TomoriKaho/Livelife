@@ -12,6 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -58,6 +59,8 @@ class InformationRecord(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    record_kind: Mapped[str] = mapped_column(String(16), server_default="legacy")
+    available: Mapped[bool] = mapped_column(server_default=text("true"))
     platform: Mapped[str] = mapped_column(String(64))
     source_id: Mapped[str] = mapped_column(String(255))
     source_url: Mapped[str | None] = mapped_column(Text)

@@ -58,7 +58,7 @@ def process_batch(factory, settings, *, client=None, batch_size=50, now=None) ->
                 counts["superseded"] += 1
                 continue
             record, revision = snapshot
-            chunks = split_record(record, settings)
+            chunks = split_record(record, settings) if record.available else []
         # No transaction or row lock is held during network/model work.
         try:
             vectors = []
