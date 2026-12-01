@@ -122,9 +122,11 @@ FROM pg_available_extensions WHERE name = 'vector';
 ```
 
 先核对目标数据库，备份后按既有部署流程运行 `alembic upgrade head` 和 `alembic current`。
-`0011_merge_processing_retrieval` 将检索与信息处理的两条迁移链合为单一 head，
+`0011_merge_processing_retrieval` 将检索与信息处理的两条迁移链合流，
 本身不修改数据或已有迁移；已升级至 `0009_hybrid_retrieval` 或 `0010_processing_diagnostics`
 的数据库均继续执行 `upgrade head`，补齐另一条链后合流，无需重建数据库。
+反馈分支合并后的最终合流迁移为 `0012_merge_feedback_retrieval`，升级方式及数据保留规则见
+[后端数据库配置](../../../README.md#数据库配置与健康检查)。
 扩展不可用/权限不足时迁移失败，应安装匹配 PostgreSQL 版本的扩展或安排管理员启用，
 不得跳过迁移后伪报就绪。现有 API 不能只更新源码而不迁移。
 

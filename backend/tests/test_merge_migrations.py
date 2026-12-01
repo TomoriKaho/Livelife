@@ -18,12 +18,14 @@ from app.db.models import (
     ActivityFavorite,
     AgentSession,
     AgentUserUsage,
+    FeedbackEvent,
     ProcessingAttempt,
     ProcessingGate,
     ProcessingJob,
     RetrievalChunk,
     RetrievalState,
     User,
+    UserFeedback,
 )
 from app.db.session import Database
 from app.services.agent.service import create_session, get_conversation, pin_session
@@ -61,6 +63,9 @@ def database(request, tmp_path):
         "0007_agent_pins",
         "0009_hybrid_retrieval",
         "0010_processing_diagnostics",
+        "0011_merge_processing_retrieval",
+        "0011_user_feedback",
+        "both_heads",
     ],
 )
 def test_upgrade_from_either_branch_preserves_data(database, start):
@@ -69,13 +74,48 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
     try:
         with db.engine.begin() as connection:
             config.attributes["connection"] = connection
-            command.upgrade(config, start)
+            for target_revision in (
+                ("0011_merge_processing_retrieval", "0011_user_feedback")
+                if start == "both_heads"
+                else (start,)
+            ):
+                command.upgrade(config, target_revision)
         owner, _ = account(db)
         target = activity(db)
         job_id, attempt_id = uuid4(), uuid4()
         diagnostics = {"stage": "validation", "codes": ["missing_time"]}
-        if start == "0010_processing_diagnostics":
-            assert "information_retrieval_state" not in inspect(db.engine).get_table_names()
+        tables = set(inspect(db.engine).get_table_names())
+        processing_present = "information_processing_jobs" in tables
+        retrieval_present = "information_retrieval_state" in tables
+        feedback_present = "user_feedback" in tables
+        feedback_id, event_id = uuid4(), uuid4()
+        if feedback_present:
+            with db.session_factory.begin() as session:
+                session.add(
+                    UserFeedback(
+                        id=feedback_id,
+                        user_id=owner,
+                        client_request_id=uuid4(),
+                        content="合流前的反馈",
+                        submitted_at=datetime.now(UTC),
+                        status="processing",
+                        version=2,
+                    )
+                )
+                session.flush()
+                session.add(
+                    FeedbackEvent(
+                        id=event_id,
+                        feedback_id=feedback_id,
+                        created_at=datetime.now(UTC),
+                        actor="migration-test",
+                        reason="保留审核依据",
+                        from_status="pending",
+                        to_status="processing",
+                        version=2,
+                    )
+                )
+        if processing_present:
             with db.session_factory.begin() as session:
                 session.add(
                     ProcessingJob(
@@ -102,8 +142,7 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
                         diagnostics=diagnostics,
                     )
                 )
-        if start == "0009_hybrid_retrieval":
-            assert "information_processing_jobs" not in inspect(db.engine).get_table_names()
+        if retrieval_present:
             with db.session_factory.begin() as session:
                 state = session.get(RetrievalState, target)
                 state.indexed_revision = state.revision
@@ -148,7 +187,16 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
             assert session.get(User, owner) is not None
             assert session.get(RetrievalState, target).revision == 1
             assert session.get(ProcessingGate, 1) is not None
-            if start == "0010_processing_diagnostics":
+            if feedback_present:
+                feedback = session.get(UserFeedback, feedback_id)
+                assert feedback.content == "合流前的反馈"
+                assert feedback.user_id == owner and feedback.status == "processing"
+                assert feedback.version == 2
+                event = session.get(FeedbackEvent, event_id)
+                assert event.feedback_id == feedback_id and event.reason == "保留审核依据"
+                assert event.from_status == "pending" and event.to_status == "processing"
+                assert event.version == 2
+            if processing_present:
                 job = session.get(ProcessingJob, job_id)
                 assert job.source == {"content": "原文"}
                 assert job.result == {"title": "候选"}
@@ -156,7 +204,7 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
                 attempt = session.get(ProcessingAttempt, attempt_id)
                 assert attempt.diagnostics == diagnostics
                 assert attempt.reserved_tokens == 123
-            if start == "0009_hybrid_retrieval":
+            if retrieval_present:
                 assert session.get(RetrievalState, target).indexed_revision == 1
                 chunk = session.get(RetrievalChunk, (target, 0))
                 assert chunk.body == "原文"
