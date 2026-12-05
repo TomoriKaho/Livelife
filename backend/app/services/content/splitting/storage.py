@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.db.models import ActivityRecord, ActivitySource, InformationRecord, SourceArticle
 from app.schemas.information import InformationInput
+from app.services.content.changes import protect_confirmed_fields
 from app.services.content.locations import LocationResolver
 from app.services.content.processing.schemas import FIELDS, EvidenceError
 
@@ -142,8 +143,8 @@ def project(session, record_id, source, *, kind, available=True):
     if row is None:
         row = InformationRecord(id=record_id, first_fetched_at=source.fetched_at, **values)
         session.add(row)
-    elif row.activity_revision == 0:
-        for key, value in values.items():
+    else:
+        for key, value in protect_confirmed_fields(row, values).items():
             setattr(row, key, value)
     return row
 
@@ -282,7 +283,12 @@ def apply(session, job, source, result):
             )
         else:
             link.active, link.evidence, link.job_id = True, proof, job.id
-        project(session, record_id, item, kind="activity")
+        projection = project(session, record_id, item, kind="activity")
+        if projection.activity_revision:
+            from app.services.content.changes import snapshot
+
+            row.facts = {**facts, **snapshot(projection)}
+            row.available, row.updated_at = projection.available, projection.processed_at
         ids.append(str(record_id))
     for removed in result["selection"]["removed"]:
         record_id = UUID(removed["activity_id"])

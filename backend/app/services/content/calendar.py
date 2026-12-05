@@ -12,10 +12,8 @@ from app.services.content.activities import activity_detail
 ZONE = ZoneInfo("Asia/Shanghai")
 
 
-def calendar_page(
-    session, start: date, end: date, *, undated=False, platform=None, limit=100, offset=0
-):
-    dated = or_(
+def date_window_clause(start: date, end: date):
+    return or_(
         and_(
             I.activity_start_at.is_not(None),
             I.activity_start_at < datetime.combine(end, time.min, ZONE).astimezone(UTC),
@@ -23,16 +21,35 @@ def calendar_page(
                 I.activity_end_at > datetime.combine(start, time.min, ZONE).astimezone(UTC),
                 and_(
                     I.activity_end_at.is_(None),
-                    I.activity_start_at >= datetime.combine(start, time.min, ZONE).astimezone(UTC),
+                    or_(
+                        I.activity_end_date >= start,
+                        and_(
+                            I.activity_end_date.is_(None),
+                            I.activity_start_at
+                            >= datetime.combine(start, time.min, ZONE).astimezone(UTC),
+                        ),
+                    ),
                 ),
             ),
         ),
         and_(
             I.activity_start_at.is_(None),
             I.activity_date < end,
-            func.coalesce(I.activity_end_date, I.activity_date) >= start,
+            or_(
+                I.activity_end_at > datetime.combine(start, time.min, ZONE).astimezone(UTC),
+                and_(
+                    I.activity_end_at.is_(None),
+                    func.coalesce(I.activity_end_date, I.activity_date) >= start,
+                ),
+            ),
         ),
     )
+
+
+def calendar_page(
+    session, start: date, end: date, *, undated=False, platform=None, limit=100, offset=0
+):
+    dated = date_window_clause(start, end)
     pending = or_(
         I.activity_status == "postponed",
         and_(I.activity_date.is_(None), I.activity_start_at.is_(None)),

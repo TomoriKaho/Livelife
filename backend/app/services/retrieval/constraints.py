@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, true
 
 from app.db.models import InformationRecord as I
+from app.services.content.calendar import date_window_clause
 from app.services.content.locations import LocationResolver, normalize_location
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -97,11 +98,7 @@ def constraints(
                 and_(I.activity_end_at.is_(None), I.activity_start_at >= start),
             ),
         )
-        clauses.append(
-            overlapping
-            if evening
-            else or_(overlapping, and_(I.activity_start_at.is_(None), I.activity_date == day))
-        )
+        clauses.append(overlapping if evening else date_window_clause(day, day + timedelta(days=1)))
     resolver = LocationResolver(session)
     # Strip explicit question/time prefixes, preserving the resolver's foreign-place
     # and ambiguity rules. Unknown place names are never guessed from embeddings.

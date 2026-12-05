@@ -18,6 +18,199 @@ from app.services.content.provider import InformationProvider
 split = split_fixture  # pytest fixture registration
 
 
+def test_reschedule_rejects_conflicting_calendar_date_atomically(split):
+    service, model, source = split
+    identity = process(service, model, source, selection())["review"]["activity_ids"][0]
+    text = "星空讲座原定2026年11月20日，改为2026年11月25日19:00。"
+    announcement = source.model_copy(
+        update={
+            "source_id": "conflicting-date",
+            "content": text,
+            "published_at": source.fetched_at + timedelta(days=1),
+            "fetched_at": source.fetched_at + timedelta(days=2),
+        }
+    )
+    result = process(
+        service,
+        model,
+        announcement,
+        {
+            "decision": "complete",
+            "reason": "日期冲突用例",
+            "events": [],
+            "changes": [
+                {
+                    "activity_id": identity,
+                    "expected_revision": 0,
+                    "status": "rescheduled",
+                    "target_quote": "星空讲座",
+                    "change_quote": text,
+                    "reason": "日期冲突用例",
+                    "fields": {
+                        "activity_date": {"value": "2026年11月20日", "quote": "2026年11月20日"},
+                        "activity_start_at": {"value": "19:00", "quote": "2026年11月25日19:00"},
+                    },
+                }
+            ],
+        },
+    )
+    assert result["status"] != "published"
+    with service.sessions() as session:
+        row = session.get(InformationRecord, UUID(identity))
+        assert row.activity_revision == 0 and row.activity_status == "scheduled"
+        assert not session.scalars(select(ActivityChange)).all()
+
+
+def test_mixed_clock_and_date_precision_covers_every_known_day(split):
+    service, model, source = split
+    identity = UUID(process(service, model, source, selection())["review"]["activity_ids"][0])
+    with service.sessions.begin() as session:
+        row = session.get(InformationRecord, identity)
+        row.activity_date, row.activity_end_date = date(2026, 11, 20), date(2026, 11, 22)
+        row.activity_start_at = datetime.fromisoformat("2026-11-20T11:00:00+00:00")
+        row.activity_end_at = None
+    with service.sessions() as session:
+        for day in (20, 21, 22):
+            details = calendar_page(session, date(2026, 11, day), date(2026, 11, day + 1)).items
+            assert identity in {detail.information.id for detail in details}
+        assert identity not in {
+            detail.information.id
+            for detail in calendar_page(session, date(2026, 11, 23), date(2026, 11, 24)).items
+        }
+        assert session.get(InformationRecord, identity).activity_end_at is None
+        from app.services.retrieval.constraints import constraints
+
+        matching = session.scalars(
+            select(InformationRecord.id).where(constraints(session, "2026年11月21日").clause)
+        ).all()
+        assert identity in matching
+
+
+def test_unknown_start_clock_and_known_end_clock_cover_intermediate_dates(split):
+    service, model, source = split
+    identity = UUID(process(service, model, source, selection())["review"]["activity_ids"][0])
+    with service.sessions.begin() as session:
+        row = session.get(InformationRecord, identity)
+        row.activity_start_at = None
+        row.activity_date = date(2026, 11, 20)
+        row.activity_end_at = datetime.fromisoformat("2026-11-21T16:00:00Z")
+    with service.sessions() as session:
+        assert identity in {
+            d.information.id
+            for d in calendar_page(session, date(2026, 11, 21), date(2026, 11, 22)).items
+        }
+        assert identity not in {
+            d.information.id
+            for d in calendar_page(session, date(2026, 11, 22), date(2026, 11, 23)).items
+        }
+
+
+def test_conflicting_end_date_is_rejected_and_midnight_uses_last_covered_day(split):
+    from app.schemas.information import InformationInput
+
+    _, _, source = split
+    values = {
+        **source.model_dump(),
+        "activity_date": "2026-11-20",
+        "activity_start_at": "2026-11-20T19:00:00+08:00",
+        "activity_end_at": "2026-11-22T00:00:00+08:00",
+    }
+    with pytest.raises(ValueError, match="last covered"):
+        InformationInput.model_validate({**values, "activity_end_date": "2026-11-22"})
+    assert InformationInput.model_validate(
+        {**values, "activity_end_date": "2026-11-21"}
+    ).activity_end_date == date(2026, 11, 21)
+
+
+def test_new_source_metadata_refreshes_without_reverting_confirmed_change(split):
+    service, model, source = split
+    first, second = process(service, model, source, selection())["review"]["activity_ids"]
+    cancelled, announcement, _ = notice(split, first)
+    assert cancelled["status"] == "published"
+    from test_activity_splitting import FIRST
+
+    new_body = FIRST.replace("星空讲座", "星空讲座更名版")
+    fresh = source.model_copy(
+        update={
+            "content": new_body + "\n" + SECOND,
+            "published_at": announcement.published_at + timedelta(days=1),
+            "fetched_at": announcement.fetched_at + timedelta(days=1),
+        }
+    )
+    updated = process(
+        service,
+        model,
+        fresh,
+        selection(
+            event(new_body, "星空讲座更名版", previous=first),
+            event(SECOND, "数学沙龙", "2026年11月21日", "14:00", previous=second, group="math"),
+        ),
+    )
+    assert updated["status"] == "published", updated
+    with service.sessions() as session:
+        row = session.get(InformationRecord, UUID(first))
+        assert row.title == "星空讲座更名版" and "星空讲座更名版" in row.content
+        assert row.activity_status == "cancelled" and row.activity_revision == 1
+        assert "因故取消" in row.content
+        from app.db.models import ActivityRecord
+
+        assert session.get(ActivityRecord, UUID(first)).facts["title"] == row.title
+
+
+def test_date_and_start_consistency_uses_beijing_not_utc(split):
+    from app.schemas.information import InformationInput
+
+    _, _, source = split
+    item = InformationInput.model_validate(
+        {
+            **source.model_dump(),
+            "activity_date": "2026-11-21",
+            "activity_start_at": "2026-11-20T16:30:00Z",
+        }
+    )
+    assert item.activity_date == date(2026, 11, 21)
+
+
+def test_changed_legacy_record_refreshes_metadata_with_autoflush_disabled(split):
+    from sqlalchemy.orm import sessionmaker
+
+    from app.services.content.aggregation import InformationAggregator
+
+    service, model, source = split
+    legacy = source.model_copy(
+        update={
+            "source_id": "legacy-metadata",
+            "title": "星空讲座",
+            "activity_date": date(2026, 11, 20),
+        }
+    )
+    factory = sessionmaker(service.sessions.kw["bind"], autoflush=False, expire_on_commit=False)
+    with factory() as session:
+        identity = InformationAggregator(session).ingest([legacy])[0].id
+    assert notice(split, str(identity))[0]["status"] == "published"
+    fresh = legacy.model_copy(
+        update={"title": "更名后的星空讲座", "fetched_at": source.fetched_at + timedelta(days=3)}
+    )
+    with factory() as session:
+        updated = InformationAggregator(session).ingest([fresh])[0]
+        assert updated.title == fresh.title and updated.activity_status == "cancelled"
+        assert updated.activity_date == legacy.activity_date
+
+
+def test_rule_upgrade_replays_same_notice_without_another_change(split):
+    service, model, source = split
+    identity = process(service, model, source, selection())["review"]["activity_ids"][0]
+    published, announcement, output = notice(split, identity)
+    assert published["status"] == "published"
+    model.version += "-next"
+    output["changes"][0]["expected_revision"] = 1
+    replayed = process(service, model, announcement, output)
+    assert replayed["status"] == "published", replayed
+    with service.sessions() as session:
+        assert session.get(InformationRecord, UUID(identity)).activity_revision == 1
+        assert len(session.scalars(select(ActivityChange)).all()) == 1
+
+
 def notice(split, target, *, status="cancelled", revision=0, suffix="", days=1, fields=None):
     service, model, original = split
     text = "星空讲座因故取消。" if status == "cancelled" else "星空讲座延期，新日期待定。"

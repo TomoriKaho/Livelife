@@ -19,7 +19,6 @@ export const pageMeta = {
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { dayOf } from './calendar/time';
 import { activityLabels } from '../api/activities';
 import { useCalendarActivities } from './calendar/useCalendarActivities';
 import AppIcon from '../components/AppIcon.vue';
@@ -64,7 +63,7 @@ const windowEnd = computed(() => {
   const start = parseKey(windowStart.value);
   return toKey(addDays(start, view.value === 'month' ? monthCells(monthCursor.value.getFullYear(), monthCursor.value.getMonth()).length : 7));
 });
-const { events, loading, error, reload, filters, categoryOf, eventsOn, marksOn, chipAt } = useCalendarActivities(windowStart, windowEnd, undated);
+const { events, loading, error, reload, filters, categoryOf, eventsOn, marksOn, chipAt, floatingOn } = useCalendarActivities(windowStart, windowEnd, undated);
 const selectedDate = computed(() => parseKey(selectedKey.value));
 const selectedEvents = computed(() => eventsOn(selectedKey.value, category.value));
 const isTodaySelected = computed(() => selectedKey.value === TODAY);
@@ -218,7 +217,7 @@ function dayPencil(key) {
             <span v-if="toKey(day) === TODAY" class="today-tag">今天</span>
           </button>
         </div>
-        <div class="week-row floating-row"><span class="time-gutter">全天 /<br>跨日 /<br>时刻未知</span><div v-for="key in weekKeys" :key="key" class="week-cell"><button v-for="event in eventsOn(key, category).filter(e => !e.start || (e.activity_start_at && e.activity_end_at && dayOf(e.activity_start_at) !== dayOf(e.activity_end_at)))" :key="event.id" type="button" class="chip" @click="selectDay(key)">{{ activityLabels[event.activity_status] }} {{ activityLabels[event.activity_status] }} {{ event.start }} {{ event.chip }}</button></div></div>
+        <div class="week-row floating-row"><span class="time-gutter">全天 /<br>跨日 /<br>时刻未知</span><div v-for="key in weekKeys" :key="key" class="week-cell"><button v-for="event in floatingOn(key, category)" :key="event.id" type="button" class="chip" :class="{ 'is-cancelled': event.activity_status === 'cancelled' }" @click="selectDay(key)">{{ activityLabels[event.activity_status] }} {{ event.chip }}</button></div></div>
         <div class="week-body">
           <div v-for="row in weekSlots" :key="row.hour" class="week-row">
             <span class="time-gutter">{{ String(row.hour).padStart(2, '0') }}:00</span>

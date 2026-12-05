@@ -13,7 +13,7 @@ from app.services.content.changes import ChangeSelection, validate_changes
 from app.services.content.processing.schemas import Evidence, EvidenceError
 from app.services.content.processing.selection import Quote
 
-VERSION = "article-activities-v3"
+VERSION = "article-activities-v4"
 
 
 class EventSelection(BaseModel):

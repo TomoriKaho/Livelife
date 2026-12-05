@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select
 
-from app.db.models import ActivityChange, ActivityRecord, InformationRecord
+from app.db.models import ActivityChange, ActivityRecord, InformationRecord, ProcessingJob
 from app.schemas.information import InformationInput
 from app.services.content.locations import LocationResolver
 from app.services.content.processing.schemas import Evidence, EvidenceError
@@ -25,6 +25,26 @@ STATE_FIELDS = (
     "place_id",
     "content",
 )
+
+
+def protect_confirmed_fields(row, values):
+    """Allow fresh source metadata while retaining confirmed schedule and location."""
+    if row.activity_revision:
+        for key in (
+            "activity_date",
+            "activity_end_date",
+            "activity_all_day",
+            "activity_start_at",
+            "activity_end_at",
+            "activity_location",
+            "place_id",
+            "location_resolution",
+        ):
+            values.pop(key, None)
+        _, separator, notice = row.content.partition("\n[活动变更依据]\n")
+        if separator and "content" in values:
+            values["content"] += separator + notice
+    return values
 
 
 class ChangeSelection(BaseModel):
@@ -169,6 +189,48 @@ def change_values(change):
     return values
 
 
+def effective_updates(change):
+    updates = change_values(change)
+    if change.status in {"rescheduled", "scheduled", "postponed"}:
+        updates = {
+            "activity_date": None,
+            "activity_end_date": None,
+            "activity_all_day": False,
+            "activity_start_at": None,
+            "activity_end_at": None,
+            **updates,
+        }
+    if change.all_day_quote:
+        updates["activity_all_day"] = True
+    return updates
+
+
+def is_exact_replay(session, row, source, change):
+    latest = session.scalar(
+        select(ActivityChange).where(
+            ActivityChange.activity_id == row.id, ActivityChange.revision == row.activity_revision
+        )
+    )
+    if latest is None:
+        return False
+    previous = session.get(ProcessingJob, latest.job_id)
+    if previous is None:
+        return False
+    excluded = {"fetched_at", "raw_payload"}
+    if InformationInput.model_validate(previous.source).model_dump(
+        mode="json", exclude=excluded
+    ) != source.model_dump(mode="json", exclude=excluded):
+        return False
+    status = (
+        row.activity_status
+        if change.status == "relocated" and row.activity_status in {"cancelled", "postponed"}
+        else change.status
+    )
+    return status == row.activity_status and all(
+        getattr(row, key) == value for key, value in effective_updates(change).items()
+    )
+
+
 def validate_changes(changes, source, *, allow_ambiguous=False):
     if not changes:
         return
@@ -262,25 +324,14 @@ def apply_changes(session, job, source, changes, *, actor="agent", reason=None, 
         }
         if any(baseline[key] != value for key, value in current.items()):
             raise EvidenceError("change_target_facts_changed")
+        if not manual and is_exact_replay(session, row, source, change):
+            continue
         # Acquisition/retry times are never precedence evidence.
         previous_time = row.activity_changed_at or row.published_at
         if not manual and previous_time and source.published_at <= previous_time:
             raise EvidenceError("change_late_or_conflicting_announcement")
         before = snapshot(row)
-        updates = change_values(change)
-        if change.status in {"rescheduled", "scheduled", "postponed"}:
-            updates = {
-                "activity_date": None,
-                "activity_end_date": None,
-                "activity_all_day": False,
-                "activity_start_at": None,
-                "activity_end_at": None,
-                **updates,
-            }
-        if change.status == "postponed":
-            updates["activity_all_day"] = False
-        if change.all_day_quote:
-            updates["activity_all_day"] = True
+        updates = effective_updates(change)
         try:
             validated = InformationInput.model_validate(
                 {
