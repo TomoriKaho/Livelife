@@ -5,6 +5,7 @@ import { authState, readAuthToken } from '../../api/auth';
 import type { FavoriteItem, FavoriteStatus } from '../../api/favorites';
 import { favorites } from '../../state/favorites';
 import MoreIcon from './MoreIcon.vue';
+import { activityDetailRoute } from '../../api/activities';
 
 const state = favorites.state;
 const activityLabels: Record<string, string> = { cancelled: '已取消', postponed: '延期 · 日期待定', rescheduled: '已改期', relocated: '地点已变更' };
@@ -48,7 +49,7 @@ onBeforeUnmount(() => clearInterval(timer));
           <p v-if="item.available"><MoreIcon name="pin" />{{ item.location || item.place?.name || '地点未提供' }}</p>
           <p v-else>原活动已被清理或不再可用；这里保留最小识别信息。</p>
           <div class="favorite-actions">
-            <RouterLink v-if="item.available" v-sketch class="sketch" :to="{ path: '/detail', query: { id: item.id } }">查看详情与变更依据</RouterLink>
+            <RouterLink v-if="item.available" v-sketch class="sketch" :to="activityDetailRoute(item)">查看详情与变更依据</RouterLink>
             <RouterLink v-if="item.available && item.place?.building_id" v-sketch class="sketch" data-pencil="blue" :to="{ path: '/map', query: { activity: item.id } }"><MoreIcon name="map" />查看地图</RouterLink>
             <a v-if="item.available && item.source_url" v-sketch class="sketch" data-pencil="yellow" :href="item.source_url" target="_blank" rel="noopener noreferrer">查看原文</a>
             <button v-sketch class="remove-favorite sketch" type="button" :disabled="state.pending[item.id]" :aria-label="`移除收藏：${item.title || '未命名活动'}`" @click="remove(item)">{{ state.pending[item.id] ? '移除中…' : '移除收藏' }}</button>

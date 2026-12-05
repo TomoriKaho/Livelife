@@ -15,7 +15,7 @@ import { pencilMaterial, pencilEdge } from './pencil-material.mjs';
 import { storeysInput, applyStoreysData, transitionModel, animateModel } from './storeys.mjs';
 import { createStoreysWorker } from './storeys-worker';
 
-const props = defineProps({ selected: String, floor: Number, room: String, activities: Array, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
+const props = defineProps({ selected: String, floor: Number, room: String, activities: Array, startingView: Object, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
 const emit = defineEmits(['select', 'floor', 'room', 'ready']);
 const host = ref(null), failed = ref(false), loading = ref(true), labels = ref([]);
 const modelIdentity = ref(''), modelProgress = ref('0');
@@ -282,7 +282,7 @@ function focusPlace() {
   const target = new THREE.Vector3(props.focusPoint[0], initialTarget.y, props.focusPoint[1]);
   fly(target.clone().add(new THREE.Vector3(...initialView.offset)), target);
 }
-defineExpose({ zoom, locate });
+defineExpose({ zoom, locate, getView: () => camera && controls ? { position: camera.position.toArray(), target: controls.target.toArray() } : null });
 function resizeViewport() {
   if (!renderer || !camera || !host.value) return;
   const { width, height } = host.value.getBoundingClientRect();
@@ -388,6 +388,11 @@ onMounted(async () => {
     if (props.selected) expand();
     else if (props.focusPoint) focusPlace();
     else if (props.deviceLocation) { centeredOnDevice = true; locate(); }
+    if (props.startingView) {
+      tween = null; centeredOnDevice = true;
+      camera.position.fromArray(props.startingView.position); controls.target.fromArray(props.startingView.target);
+      controls.update(); invalidate();
+    }
     emit('ready'); invalidate();
   } catch (error) {
     storeysWorker?.dispose(); storeysWorker = null;

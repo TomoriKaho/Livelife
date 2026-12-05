@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 
-import { fetchCalendar, type ActivityDetail } from '../../api/activities';
+import { fetchCalendar, activityLocationLabel, type ActivityDetail } from '../../api/activities';
 import { occursOn, clockOf, timeLabel, dayOf, weekPlacement } from './time';
 const styles = [
   { pencil: 'pink', icon: 'speaker' }, { pencil: 'mint', icon: 'music' }, { pencil: 'lavender', icon: 'people' },
@@ -9,7 +9,7 @@ export function calendarEvent(detail: ActivityDetail) {
   const item = detail.information;
   return { ...item, start: item.activity_start_at ? clockOf(item.activity_start_at) : null,
     end: item.activity_end_at ? clockOf(item.activity_end_at) : null,
-    place: item.activity_location || (detail.attendance === 'online' ? '线上活动' : '地点待确认'),
+    place: activityLocationLabel(detail),
     timeLabel: timeLabel(item), chip: item.title || '未提供标题', category: item.platform };
 }
 type Event = ReturnType<typeof calendarEvent>;
