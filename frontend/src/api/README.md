@@ -60,6 +60,8 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 
 注销账号只有在服务端确认成功后才清理本地会话；密码错误、服务故障或网络失败均保留令牌和当前用户，供修改密码或重试。独立 Vite 日历测试页的 Console 可执行 `await (await import('/scripts/profile.browser.mjs')).verifyDeletionSession()`，使用虚构响应验证失败保留和成功清理；它与主动退出登录的本地清理策略不同。
 
+`changePassword()` 调用 [`POST /auth/password`](../../../backend/app/api/accounts/API.md#post-authpassword修改密码)，只提交当前密码与新密码，前端不保存密码或哈希；成功后不更换本地令牌（当前会话保留），服务端撤销该账号其他会话。`400` 提示当前密码错误，`422` 提示新密码不合规，`401` 沿用会话失效清理。
+
 登录和注册表单均要求校园邮箱、密码；本地可选测试入口只供接口调试，且没有 Agent 权限，见[账户契约](../../../backend/app/api/accounts/API.md#post-authlogin)。
 
 在独立本地 Vite 测试标签页执行 `await (await import('/scripts/agent-auth.browser.mjs')).verifyAgentAuth()`，验证账户/对话凭证分离、切换账号时拒绝迟到历史、清除缓存、中止 SSE、401 不匿名重试及跨标签变更。使用虚构令牌和响应，不访问真实模型。

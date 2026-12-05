@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.schemas.accounts import (
     AccountDeletionRequest,
     EmailRequest,
     LoginRequest,
+    PasswordChangeRequest,
     RegistrationRequest,
     SessionResponse,
     UserResponse,
@@ -174,6 +175,39 @@ def logout(
         if record is not None:
             record.revoked_at = datetime.now(UTC)
             session.commit()
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+def change_password(
+    payload: PasswordChangeRequest,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """修改密码：校验当前密码后更新，并撤销该账号的其他有效会话。"""
+
+    if not user.password_hash.startswith("scrypt$") or not verify_password(
+        payload.current_password, user.password_hash
+    ):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    # Lock the account so concurrent changes cannot interleave session revocation.
+    if session.scalar(select(User.id).where(User.id == user.id).with_for_update()) is None:
+        raise HTTPException(status_code=401, detail="Session is invalid or expired")
+    current_hash = token_digest(credentials.credentials) if credentials is not None else None
+    user.password_hash = password_hash(payload.new_password)
+    session.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == user.id,
+            UserSession.token_hash != current_hash,
+            UserSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=utcnow())
+    )
+    session.commit()
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

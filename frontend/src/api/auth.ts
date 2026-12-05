@@ -114,6 +114,8 @@ function authError(data: unknown, status: number, path: string): string {
   if (status === 403 && typeof data === 'object' && data !== null && 'detail' in data
     && data.detail === 'Test login is disabled') return '临时测试登录未启用，请填写校园邮箱和密码。';
   if (status === 400 && path === '/auth/me') return '密码错误，账号未注销。';
+  if (status === 400 && path === '/auth/password') return '当前密码错误，密码未修改。';
+  if (status === 422 && path === '/auth/password') return '新密码需为 10–128 位，且不能与当前密码相同。';
   if (status === 400) return '验证码错误或已过期，请重新获取。';
   if (status === 401) return '邮箱或密码错误，或登录状态已失效。';
   if (status === 409) return '该邮箱已注册，请直接登录。';
@@ -169,6 +171,11 @@ export async function logout(): Promise<void> {
   } finally {
     if (token === readToken()) clearSession();
   }
+}
+
+/** 修改密码：当前密码二次确认；成功后服务端撤销其他会话，当前登录保持不变。 */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await request('/auth/password', { current_password: currentPassword, new_password: newPassword }, true);
 }
 
 /** 注销账号：密码二次确认后删除账户，本地令牌随即清除。 */
