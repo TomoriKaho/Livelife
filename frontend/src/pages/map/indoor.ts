@@ -8,7 +8,8 @@ export interface IndoorRoom {
 export interface IndoorFloor {
   id: string; level: number; label: string; detail: string; sourceIds: string[];
   rooms: IndoorRoom[];
-  plan?: { viewBox: number[]; coordinateSystem: string; precision: string; georeferenced: boolean };
+  plan?: { viewBox: number[]; coordinateSystem: string; precision: string; georeferenced: boolean;
+    sourceOrigin?: number[]; sourceScale?: number };
   sceneProjection?: { kind: string; matrix: number[] };
 }
 export interface IndoorBuilding {

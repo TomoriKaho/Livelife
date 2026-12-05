@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { buildingIndoor, indoorSources, resolveIndoorLocation } from './indoor';
+import { buildingIndoor, indoorSources, resolveIndoorLocation, type IndoorRoom } from './indoor';
 
 interface Activity { id: string; title: string | null; building: string | null; location: string;
   location_resolution?: { room?: string | null; floor?: string | null } | null }
@@ -17,6 +17,10 @@ const floorActivities = computed(() => scoped.value.filter(({ position }) => pos
 const unplaced = computed(() => scoped.value.filter(({ position }) => !position.floor));
 function roomCount(id: string) { return scoped.value.filter(({ position }) => position.room?.id === id).length; }
 function toggleRoom(id: string) { emit('update:selectedRoom', selectedRoom.value === id ? null : id); }
+function labelSize(room: IndoorRoom) {
+  const width = Math.max(...room.polygon.map(point => point[0]!)) - Math.min(...room.polygon.map(point => point[0]!));
+  return Math.max(14, Math.min(32, width * 0.5 / (room.label.length * 0.6)));
+}
 </script>
 
 <template>
@@ -31,14 +35,17 @@ function toggleRoom(id: string) { emit('update:selectedRoom', selectedRoom.value
       <h3>{{ activeFloor.label }} · {{ activeFloor.detail === 'room' ? '教室位置参考' : '楼层活动' }}</h3>
       <template v-if="activeFloor.plan">
         <p class="plan-note">官方历史标识图转绘 · 相对位置参考；点击教室查看关联活动。</p>
+        <p v-if="activeFloor.rooms.length > 10" class="plan-note">教室较多，可左右滑动参考图，或用下方编号选择教室。</p>
+        <div class="indoor-plan-scroll" :class="{ dense: activeFloor.rooms.length > 10 }" tabindex="0" :aria-label="`${activeFloor.label}教室参考图滚动区域`">
         <svg class="indoor-plan" :viewBox="activeFloor.plan.viewBox.join(' ')" role="group" :aria-label="`${activeFloor.label}教室位置参考图`">
           <g v-for="room in activeFloor.rooms" :key="room.id" role="button" tabindex="0" :aria-label="`教室 ${room.label}，${roomCount(room.id)} 条关联活动`"
             :aria-pressed="selectedRoom === room.id" :class="{ chosen: selectedRoom === room.id, occupied: roomCount(room.id) > 0 }"
             @click="toggleRoom(room.id)" @keydown.enter.prevent="toggleRoom(room.id)" @keydown.space.prevent="toggleRoom(room.id)">
             <polygon :points="room.polygon.map(point => point.join(',')).join(' ')" />
-            <text :x="room.labelPoint[0]" :y="room.labelPoint[1]">{{ room.label }}</text>
+            <text :x="room.labelPoint[0]" :y="room.labelPoint[1]" :style="{ fontSize: `${labelSize(room)}px` }">{{ room.label }}</text>
           </g>
         </svg>
+        </div>
         <div class="room-options" aria-label="已录入教室">
           <button v-for="room in activeFloor.rooms" :key="room.id" type="button" :aria-pressed="selectedRoom === room.id" @click="toggleRoom(room.id)">{{ room.label }}<span v-if="roomCount(room.id)"> · {{ roomCount(room.id) }}</span></button>
         </div>
@@ -57,15 +64,17 @@ function toggleRoom(id: string) { emit('update:selectedRoom', selectedRoom.value
 </template>
 
 <style scoped>
-.indoor-explorer { margin: 14px 0; font-size: 12px; line-height: 1.7; }
+.indoor-explorer { margin: 14px 0; font-size: 12px; line-height: 1.7; min-width: 0; }
 .indoor-note { color: #526574; }
 .indoor-floors, .room-options { display: flex; flex-wrap: wrap; gap: 9px; margin: 12px 0; }
 .indoor-floors button, .room-options button, .reset-room { border: 1px solid #647885; border-radius: 5px 8px 5px 7px; background: #fffdf7; padding: 7px 12px; min-height: 40px; }
 .indoor-floors small { display: block; font-size: 9px; }
 .indoor-floors .active, .room-options [aria-pressed="true"] { background: #c9e1f1; }
-.indoor-plan { width: 100%; min-height: 150px; background: #f3eee2; border-radius: 9px; }
+.indoor-plan-scroll { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border-radius: 9px; }
+.indoor-plan { display: block; width: 100%; min-height: 150px; background: #f3eee2; border-radius: 9px; }
+.indoor-plan-scroll.dense .indoor-plan { min-width: 850px; }
 .indoor-plan polygon { fill: #f4d87d; stroke: #5a6467; stroke-width: 2; }
-.indoor-plan text { font-size: 32px; fill: #20304b; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.indoor-plan text { fill: #20304b; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
 .indoor-plan g { cursor: pointer; }
 .indoor-plan .occupied polygon { fill: #a9d7e4; }
 .indoor-plan .chosen polygon, .indoor-plan g:focus-visible polygon { fill: #92cda8; stroke: #20304b; stroke-width: 5; }
