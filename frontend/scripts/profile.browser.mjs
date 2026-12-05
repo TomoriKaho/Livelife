@@ -22,7 +22,7 @@ async function withProfileFixture(check) {
   const fixture = { profile: { display_name: '回归测试用户', bio: '', interests: [] }, deleteStatus: 400, deleteNetworkError: false,
     sha: 'a'.repeat(40), profileRequests: 0, profilePatches: [], profileStatus: 200, profileNetworkError: false,
     profileReadGate: null, releaseProfileRead: null, status: null, statusOffline: false,
-    passwordStatus: 204, passwordRequests: 0, passwordResponses: 0, passwordGate: null, releasePassword: null };
+    passwordStatus: 204, passwordRequests: 0, passwordResponses: 0, passwordGate: null, releasePassword: null, passwordNetworkError: false };
   try {
     await router.push('/calendar');
     previewState.enabled = false; androidState.config = null;
@@ -38,6 +38,7 @@ async function withProfileFixture(check) {
         fixture.passwordRequests++;
         await fixture.passwordGate;
         fixture.passwordResponses++;
+        if (fixture.passwordNetworkError) throw new TypeError('Test password connection unavailable');
         return fixture.passwordStatus === 204 ? new Response(null, { status: 204 })
           : Response.json({ detail: 'Test password failure' }, { status: fixture.passwordStatus });
       }
@@ -108,7 +109,55 @@ export async function verifyPasswordSession() {
     await frame(); button('保存新密码').click();
     await waitFor(() => !input('当前密码'));
     assert(authState.user === null && button('修改密码').disabled, '401 retained sensitive form input');
+    assert(document.querySelector('#app .more-notice')?.textContent.includes('重新登录'), '401 did not explain how to recover');
     return ['logout and account switch clear passwords; stale success cannot affect a new form; 401 closes the form'];
+  });
+}
+
+export async function verifyPasswordForm() {
+  return withProfileFixture(async fixture => {
+    const key = 'livelife.auth.token';
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const field = label => document.querySelector(`#app input[aria-label="${label}"]`);
+    const button = text => [...document.querySelectorAll('#app button')].find(b => b.textContent.trim() === text);
+    const fill = (label, value) => { field(label).value = value; field(label).dispatchEvent(new Event('input', { bubbles: true })); };
+    const open = async () => { button('修改密码').click(); await waitFor(() => field('当前密码')); };
+    const submit = () => field('当前密码').closest('form').requestSubmit();
+    const error = text => [...document.querySelectorAll('#app [role="alert"]')].some(el => el.textContent.includes(text));
+    await router.push('/more'); await waitFor(() => document.querySelector('#app .menu-row'));
+    [...document.querySelectorAll('#app .menu-row')].find(b => b.textContent.includes('账户与隐私')).click();
+    await waitFor(() => button('修改密码')); await open();
+    fill('当前密码', 'test-current-password');
+    for (const [password, confirm, message] of [
+      ['p@7', 'p@7', '10–128'], ['x'.repeat(129), 'x'.repeat(129), '10–128'],
+      ['test-new-password', 'different-password', '不一致'],
+      ['test-current-password', 'test-current-password', '不能与当前密码相同'],
+    ]) {
+      fill('新密码', password); fill('确认新密码', confirm); submit();
+      await waitFor(() => error(message)); assert(fixture.passwordRequests === 0, 'Invalid password escaped client validation');
+    }
+    fill('新密码', 'test-new-password'); fill('确认新密码', 'test-new-password');
+    for (const [status, network, message] of [[400, false, '当前密码错误'], [422, false, '10–128'], [503, false, '账号服务暂不可用'], [400, true, '无法连接后端']]) {
+      fixture.passwordStatus = status; fixture.passwordNetworkError = network; submit();
+      await waitFor(() => error(message) && button('保存新密码')?.disabled === false);
+      assert(field('当前密码').value === 'test-current-password' && localStorage.getItem(key) === 'profile-test-only', 'Recoverable failure cleared the form or session');
+    }
+    fixture.passwordNetworkError = false; fixture.passwordStatus = 204;
+    fixture.passwordGate = new Promise(resolve => { fixture.releasePassword = resolve; });
+    const before = fixture.passwordRequests; submit(); submit();
+    await waitFor(() => fixture.passwordRequests === before + 1); await frame();
+    assert(['当前密码', '新密码', '确认新密码'].every(label => field(label).disabled), 'Pending request left password inputs enabled');
+    assert(button('取消').disabled && button('正在修改…').disabled, 'Pending request left form actions enabled');
+    fixture.releasePassword(); await waitFor(() => !field('当前密码'));
+    assert(localStorage.getItem(key) === 'profile-test-only' && authState.user, 'Successful change replaced the current session');
+    await open(); assert(['当前密码', '新密码', '确认新密码'].every(label => field(label).value === ''), 'Successful change retained input');
+    fill('当前密码', 'test-cancel-password'); button('取消').click(); await waitFor(() => !field('当前密码'));
+    await open(); assert(field('当前密码').value === '', 'Cancel retained password');
+    fill('当前密码', 'test-leave-password'); document.querySelector('#app .back-button').click();
+    await waitFor(() => document.querySelector('#app .menu-row'));
+    [...document.querySelectorAll('#app .menu-row')].find(b => b.textContent.includes('账户与隐私')).click();
+    await waitFor(() => button('修改密码')); await open(); assert(field('当前密码').value === '', 'Leaving account pane retained input');
+    return ['length, equality and confirmation validation; recoverable failures; duplicate submits; disabled inputs; success/cancel/leave cleanup'];
   });
 }
 

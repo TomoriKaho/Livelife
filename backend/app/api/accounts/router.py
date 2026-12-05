@@ -114,7 +114,9 @@ def login(
             raise HTTPException(status_code=403, detail="Test login is disabled")
         user = get_test_user(session)
     else:
-        user = session.scalar(select(User).where(User.email == payload.email))
+        # Serialize password verification + session creation with password changes.
+        # A login verified before a change must not mint a fresh token afterwards.
+        user = session.scalar(select(User).where(User.email == payload.email).with_for_update())
         valid = (
             verify_password(payload.password, user.password_hash)
             if user
@@ -179,7 +181,15 @@ def logout(
     return response
 
 
-@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        400: {"description": "Current password is incorrect"},
+        401: {"description": "Authentication required or session invalid"},
+        503: {"description": "Database is not configured"},
+    },
+)
 def change_password(
     payload: PasswordChangeRequest,
     response: Response,

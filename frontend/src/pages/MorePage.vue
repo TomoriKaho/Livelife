@@ -142,7 +142,11 @@ function resetPasswordForm() {
   passwordGeneration++; changingPassword.value = false;
   passwordOpen.value = false; currentPassword.value = ''; newPassword.value = ''; confirmPassword.value = ''; passwordError.value = '';
 }
-watch(() => authState.revision, resetPasswordForm, { flush: 'sync' });
+watch(() => authState.revision, () => {
+  const wasOpen = passwordOpen.value;
+  resetPasswordForm();
+  if (wasOpen && !readAccessToken()) notify('登录状态已失效，请重新登录后修改密码');
+}, { flush: 'sync' });
 onBeforeUnmount(resetPasswordForm);
 function openPassword() { resetPasswordForm(); passwordOpen.value = true; }
 function cancelPassword() { resetPasswordForm(); }
@@ -254,9 +258,9 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <p class="small-note">修改成功后当前设备保持登录，其他设备上的登录会被撤销。</p>
         <button v-if="!passwordOpen" v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="openPassword">修改密码</button>
         <form v-else @submit.prevent="submitPassword">
-          <label class="form-field"><span>当前密码</span><div v-sketch class="field-outline sketch"><input v-model="currentPassword" type="password" autocomplete="current-password" aria-label="当前密码" placeholder="当前登录密码" /></div></label>
-          <label class="form-field"><span>新密码</span><div v-sketch class="field-outline sketch"><input v-model="newPassword" type="password" autocomplete="new-password" aria-label="新密码" placeholder="10–128 位，且不同于当前密码" /></div></label>
-          <label class="form-field"><span>确认新密码</span><div v-sketch class="field-outline sketch"><input v-model="confirmPassword" type="password" autocomplete="new-password" aria-label="确认新密码" placeholder="再次输入新密码" /></div></label>
+          <label class="form-field"><span>当前密码</span><div v-sketch class="field-outline sketch"><input v-model="currentPassword" :disabled="changingPassword" type="password" autocomplete="current-password" aria-label="当前密码" placeholder="当前登录密码" /></div></label>
+          <label class="form-field"><span>新密码</span><div v-sketch class="field-outline sketch"><input v-model="newPassword" :disabled="changingPassword" type="password" autocomplete="new-password" aria-label="新密码" placeholder="10–128 位，且不同于当前密码" /></div></label>
+          <label class="form-field"><span>确认新密码</span><div v-sketch class="field-outline sketch"><input v-model="confirmPassword" :disabled="changingPassword" type="password" autocomplete="new-password" aria-label="确认新密码" placeholder="再次输入新密码" /></div></label>
           <p v-if="passwordError" class="small-note" role="alert">{{ passwordError }}</p>
           <button v-sketch class="secondary-button sketch" type="button" :disabled="changingPassword" @click="cancelPassword">取消</button>
           <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="changingPassword || !currentPassword || !newPassword || !confirmPassword">{{ changingPassword ? '正在修改…' : '保存新密码' }}</button>

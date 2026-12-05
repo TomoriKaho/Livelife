@@ -36,6 +36,10 @@
 
 改密先锁定并刷新账户，再重新核对当前会话和旧密码，防止依赖鉴权后等待锁的请求使用旧状态。同一会话并发提交相同旧密码最多一次成功；不同会话并发改密时，后续已撤销的会话返回 `401`。真实 PostgreSQL 锁回归可执行 `uv run --group local-db pytest tests/test_password_change.py --local-postgres`。
 
+请求体只接受 `current_password` 和 `new_password`，额外的账户 ID、邮箱等字段返回 `422`，目标账户仅由 Bearer 确定。普通密码登录也持有同一账户锁直至会话签发完成：登录先完成时，其会话纳入后续改密的撤销范围；改密先完成时，旧密码登录失败。密码写入或撤销失败时整个事务回滚。
+
+当前令牌发起的 Agent 请求继续运行；被撤销的其他令牌不能再读取或发起 Agent 请求。正在输出的其他会话由[流守卫](../agent/API.md)重新鉴权（等待上游期间也约每秒检查），发送 `authentication_required` 错误而不发送成功 `done`，关闭上游并按取消结算、释放预留额度。已经保存的对话与消息不删除，使用保留会话或重新登录后仍可读取。联动回归执行 `uv run pytest tests/test_agent_auth.py`；不需要真实模型服务。
+
 ## `DELETE /auth/me`（注销账号）
 
 请求头携带 `Authorization: Bearer <access_token>`，请求体 `{"password":"..."}` 作二次确认。校验通过后在同一事务内删除该账户的登录会话、Agent 对话与用户额度、个人资料与兴趣标签、活动收藏、用户反馈及其处理记录、该邮箱未使用的验证码以及用户记录，返回 `204`，已签发令牌立即失效。密码错误返回 `400`；缺失、撤销或过期会话返回 `401` 和 `WWW-Authenticate: Bearer`。内置测试账号没有可用密码，不通过此接口注销。`POST /auth/logout` 只撤销当前会话，不删除账户。
