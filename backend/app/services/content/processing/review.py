@@ -39,6 +39,16 @@ def candidate_gate(candidate, location):
 
 
 def job_gate(job, session):
+    if job.version.startswith("article-activities-"):
+        return {
+            "review_required": False,
+            "eligible_for_confirmation": False,
+            "automatic": True,
+            "blocked": (job.result or {}).get("blocked"),
+            "next_action": "submit_again_for_agent_reconciliation"
+            if (job.result or {}).get("blocked")
+            else "run_split_workflow",
+        }
     if job.status not in {"needs_review", "published"}:
         return {
             "eligible_for_confirmation": False,

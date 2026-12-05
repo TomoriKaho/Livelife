@@ -161,6 +161,8 @@ versionCode / APK SHA-256：
 
 ## 历史验证证据
 
+多活动拆分的合成文章、Agent对账替身、身份更新、回滚及真实PostgreSQL并发检查见[信息系统验证入口](../backend/app/services/content/README.md#单篇文章的多活动拆分与自动重处理108)；固定场景和独立数据库的[真实模型验收](../backend/evaluation/README.md#活动拆分真实模型验收)另行执行。真实模型效果和未配置/未测项在PR分别记录，不由替身测试代替。
+
 - 网页初始化及后端 hello：[PR #30](https://github.com/TomoriKaho/Livelife/pull/30)、[PR #32](https://github.com/TomoriKaho/Livelife/pull/32)。
 - 内部工具开关、手绘、缓存和返回行为：[迁移前测试记录](https://github.com/TomoriKaho/Livelife/blob/fbdc35694a2aa3f84ae5dc1a2737eceee27c16e3/docs/testing.md)、[PR #45](https://github.com/TomoriKaho/Livelife/pull/45)。
 - 部署与 SSH：[PR #34](https://github.com/TomoriKaho/Livelife/pull/34)、[PR #46](https://github.com/TomoriKaho/Livelife/pull/46)、[部署证据索引](deployment.md#验证记录索引)。

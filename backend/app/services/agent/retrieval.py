@@ -149,7 +149,7 @@ def _keyword_candidates(session, question, query, pinned_ids):
     )
     rows = session.execute(
         select(InformationRecord, score.label("keyword_score"))
-        .where(query.clause, score > 0, eligible)
+        .where(InformationRecord.available.is_(True), query.clause, score > 0, eligible)
         .order_by(score.desc(), InformationRecord.id)
         .limit(64)
         .execution_options(populate_existing=True)
@@ -178,6 +178,7 @@ def _vector_candidates(session, query, vector, settings):
         .join(RetrievalState, RetrievalState.information_id == c.information_id)
         .join(InformationRecord, InformationRecord.id == c.information_id)
         .where(
+            InformationRecord.available.is_(True),
             query.clause,
             c.profile == settings.profile,
             RetrievalState.profile == settings.profile,

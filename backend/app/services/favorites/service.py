@@ -21,8 +21,14 @@ STATUSES = ("upcoming", "ongoing", "ended", "unknown")
 def is_activity():
     # The information system has no moderation flag yet. Future visibility policy
     # belongs here as well, so hidden sources are never re-exposed by bookmarks.
-    return (Information.platform != "demo") & or_(
-        Information.activity_date.is_not(None), Information.activity_start_at.is_not(None)
+    return (
+        Information.available.is_(True)
+        & (Information.platform != "demo")
+        & or_(
+            Information.record_kind == "activity",
+            Information.activity_date.is_not(None),
+            Information.activity_start_at.is_not(None),
+        )
     )
 
 
@@ -37,8 +43,13 @@ def status_at(start: datetime | None, end: datetime | None, now: datetime) -> Fa
 def project(row: Favorite, source: Information | None, now: datetime) -> FavoriteItem:
     available = (
         source is not None
+        and source.available
         and source.platform != "demo"
-        and (source.activity_date is not None or source.activity_start_at is not None)
+        and (
+            source.record_kind == "activity"
+            or source.activity_date is not None
+            or source.activity_start_at is not None
+        )
     )
     start = source.activity_start_at if available else row.start_at
     end = source.activity_end_at if available else row.end_at
@@ -145,6 +156,8 @@ def list_favorites(
         base.options(
             load_only(
                 Information.id,
+                Information.available,
+                Information.record_kind,
                 Information.platform,
                 Information.title,
                 Information.source_name,

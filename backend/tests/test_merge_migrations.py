@@ -9,10 +9,10 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect
+from sqlalchemy import MetaData, Table, inspect
 from sqlalchemy.engine import make_url
 from test_agent import settings
-from test_favorites import account, activity
+from test_favorites import account
 
 from app.db.models import (
     ActivityFavorite,
@@ -27,7 +27,6 @@ from app.db.models import (
 )
 from app.db.session import Database
 from app.services.agent.service import create_session, get_conversation, pin_session
-from app.services.favorites.service import save_favorite
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -71,7 +70,26 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
             config.attributes["connection"] = connection
             command.upgrade(config, start)
         owner, _ = account(db)
-        target = activity(db)
+        # Seed through the historical schema, not the current ORM/read policies.
+        target = uuid4()
+        now = datetime.now(UTC)
+        with db.engine.begin() as connection:
+            items = Table("information_items", MetaData(), autoload_with=connection)
+            connection.execute(
+                items.insert().values(
+                    id=target.hex,
+                    platform="pku",
+                    source_id="historical-source",
+                    content="原文",
+                    raw_content="原文",
+                    raw_payload={},
+                    fetched_at=now,
+                    first_fetched_at=now,
+                    processed_at=now,
+                    activity_start_at=now,
+                    location_resolution={},
+                )
+            )
         job_id, attempt_id = uuid4(), uuid4()
         diagnostics = {"stage": "validation", "codes": ["missing_time"]}
         if start == "0010_processing_diagnostics":
@@ -122,8 +140,16 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
                 )
         sid = None
         if start == "0006_activity_favorites":
-            with db.session_factory() as session:
-                save_favorite(session, owner, target)
+            with db.session_factory.begin() as session:
+                session.add(
+                    ActivityFavorite(
+                        user_id=owner,
+                        information_id=target,
+                        created_at=now,
+                        platform="pku",
+                        start_at=now,
+                    )
+                )
         else:
             sid = create_session(db.session_factory, settings(), "merge", user_id=owner)[
                 "session_id"

@@ -270,7 +270,13 @@ def test_migration_downgrade_only_removes_favorites(database):
     assert "activity_favorites" not in inspect(database.engine).get_table_names()
     with database.session_factory() as session:
         assert session.get(User, owner) is not None
-        assert session.get(InformationRecord, target) is not None
+        # Current ORM includes newer columns; inspect the downgraded schema directly.
+        assert (
+            session.connection()
+            .exec_driver_sql("SELECT COUNT(*) FROM information_items WHERE id = ?", (target.hex,))
+            .scalar()
+            == 1
+        )
     migrate(database.engine)
 
 

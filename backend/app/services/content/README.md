@@ -49,7 +49,7 @@ uv run --locked python -m app.services.ingestion.official_events \
 
 [`official_events.json`](../ingestion/official_events.json) 保存人工选定的 11 个原文链接，来自三个直接信源，活动日期为 2026-11-07 至 2026-11-18。这是可重复采集的首批 URL 清单，不是账号历史发现或持续自动更新服务。可通过 `--manifest` 传入同格式清单，每批最多 20 篇；每页最多重试三次，有超时、失败报告和请求间隔。失败时保留本地快照并停止本批入库，不用示例填补。别名无法唯一匹配时停止导入，需核对地点；不能由模型猜坐标。
 
-原始 HTML 按 SHA-256 保存到被忽略的 `.local/official-events/`，结构化记录保留 URL、采集时间、解析器版本、时间/地点证据和 HTML 摘要。可重放相同记录；数据库保留稳定 UUID，原始快照留在开发磁盘。`pku-official-v2` 兼容图书馆“地 点”字段，并在事实摘录后保留官网文章容器内的纯文本，包括主讲人、摘要及参与说明；导航、页脚、脚本和样式不进入正文。`raw_payload.text_scope` 区分已提取文章容器与仅有事实摘录的旧布局，图片和二维码内容仍需另行核验，不能声称完整读取。完整网页不直接渲染到前端。当前每篇选定文章只有一个活动，来源 ID 为 `文章标识:event:1`；通用多活动拆分、取消活动识别、历史版本数据库和增量调度尚未实现。
+原始 HTML 按 SHA-256 保存到被忽略的 `.local/official-events/`，结构化记录保留 URL、采集时间、解析器版本、时间/地点证据和 HTML 摘要。可重放相同记录；数据库保留稳定 UUID，原始快照留在开发磁盘。`pku-official-v2` 兼容图书馆“地 点”字段，并在事实摘录后保留官网文章容器内的纯文本，包括主讲人、摘要及参与说明；导航、页脚、脚本和样式不进入正文。`raw_payload.text_scope` 区分已提取文章容器与仅有事实摘录的旧布局，图片和二维码内容仍需另行核验，不能声称完整读取。完整网页不直接渲染到前端。当前每篇选定文章只有一个活动，来源 ID 为 `文章标识:event:1`；该规则采集模式不拆分合集；多活动可显式采用下文的 Agent 自动拆分流程。取消活动识别、通用历史版本库和增量调度仍待后续任务。
 
 活动时间按北京时间解析，发布时刻不从不可靠的 CMS 元数据猜测，缺失结束时间保留 null。已结束活动仍可按历史窗口查看；地图默认只显示今天至后天尚未结束的活动。地点关联沿用统一目录，新增的“智华楼”“四元厅”别名依据[数学学院原文](https://math.pku.edu.cn/kxyj/xsbg/tlb/dynamicsystems/26997626f8f14730bae48d04c3630ac4.htm)中“智华楼四元厅-224,225室”的明确对应关系，保持建筑级精度。
 
@@ -226,7 +226,7 @@ uv run --locked python -m app.services.content.processing publish <新任务UUID
 | `CONTENT_PROCESSING_DAILY_TOKENS` | 100000 | 系统处理独立的滚动 24 小时预留额度 |
 | `CONTENT_PROCESSING_RATE_PER_MINUTE` | 3 | 最近一分钟模型请求上限 |
 | `CONTENT_PROCESSING_MAX_ATTEMPTS` | 3 | 每个任务最多模型尝试次数 |
-| `CONTENT_PROCESSING_MAX_OUTPUT_TOKENS` | 4096 | 单次输出上限（推理模型含推理预算） |
+| `CONTENT_PROCESSING_MAX_OUTPUT_TOKENS` | 4096 | 旧单活动流程的输出上限；多活动流程默认 12288，显式配置对两种流程均生效（推理模型含推理预算） |
 | `CONTENT_PROCESSING_MAX_CHARS` | 40000 | 原文字符上限，超限失败，不静默截断 |
 
 数据库执行租约令显式处理串行运行；忙时返回 `processor_busy`。进程中断后租约在模型超时加 30 秒后过期，可重跑同一任务；过期执行的迟到结果不能提交。此处是小规模手动处理入口，不是 #111 的多信源队列/持续 worker。无法保证上游模型在本地超时后立即停止计费，失败请求仍保留预留量。
@@ -236,6 +236,75 @@ uv run --locked python -m app.services.content.processing publish <新任务UUID
 `uv run --locked pytest tests/test_content_processing.py tests/test_migrations.py tests/test_merge_migrations.py` 验证候选校验、幂等、重试、预算、租约、人工发布及迁移。模型替身测试不代表真实模型效果；真实联调需要上述配置及原文核对。
 
 迁移 `0009_information_processing` 只新增任务、尝试和执行租约三张表，不改现有聊天/信息表。迁移 `0010_processing_diagnostics` 为尝试表增加可空 JSON 诊断列，单独撤销该迁移仅丢失诊断快照。`0011_merge_processing_retrieval` 将其与检索迁移合流，已有数据库继续运行 `alembic upgrade head`，无需改写已应用迁移；扩展前提及合流说明见[检索迁移](../retrieval/README.md#迁移同步重建与回退)。在可丢弃开发库回退到共同祖先 `0008_merge_history_favorites` 会删除处理记录、审核依据及检索索引，但已发布信息仍保留；应先备份两模块数据，不在共享库直接回退。正式迁移和部署需要单独授权，API 启动不会运行这些命令。
+
+## 单篇文章的多活动拆分与自动重处理（#108）
+
+`app.services.content.splitting` 在 #101 任务、模型传输、数据库执行租约和独立预算上增加 `article-activities-v2` 工作流。**此工作流由 Agent 判断活动数量、旧身份对应、增改与移除；程序校验通过后自动整批发布，不需要人工审批或执行 publish。** #101 的旧版单活动人工发布入口仍保留兼容，不用于本工作流。
+
+### 原文、活动和稳定身份
+
+- `source_articles` 标识平台内一篇来源文章，关联一份完整纯文本 `information_items` 原文；模型任务另保留处理快照，便于追溯历史证据。`activities` 保存独立活动 UUID、场次组 UUID 和已证实事实，`activity_sources` 保存文章关联、选中证据、原文字符区间及处理任务。关系允许后续 #107 扩展多来源，但本工作流只匹配同一篇文章，不做跨来源合并。
+- 活动具有独立 UUID，现有 `information_items` 中同 UUID 的活动条目是地图、日历、收藏及检索的兼容投影；正文仅包含本活动选中事实，不复制整篇合集。兴趣广场只展示文章和旧记录，不把拆分后的子活动重复当文章。
+- 每个独立日期/时段场次一条活动，可分别收藏；同组场次共用 `group_id`。同一场同时线上线下参与是一条 `hybrid` 活动。线上活动可无地点；无日期、无结束时间均保留未知，不为了显示到地图/日历编造时间或坐标。
+- 首次处理旧单活动时，将旧 UUID 作为待匹配活动提供给 Agent，确认对应后保留 UUID，已有收藏/链接不悄悄指向另一场。官网适配器原 `:event:1` 后缀只作为已知文章别名归一化；其他渠道不擅自剥离来源 ID。迁移本身不重写旧数据；兼容接管发生在自动对账成功的事务中。
+
+### Agent 决策和程序校验
+
+模型接收完整文章及该文章既有活动事实，输出完整新活动集合、每场 `previous_activity_id` 或新增标记、同组键、身份理由和移除列表。旧活动的活跃 ID 必须恰好被对应一次或明确列为移除；越权 ID、重复对应、漏项、重复场次和把同样旧事实标成新增会被拒绝，绝不使用数组序号生成身份。标题修正及段落重排由 Agent 对照事实保持 UUID。已有分组出现相互矛盾的组归属时保留旧结果，不静默合并。
+
+模型选择每场连续、仅出现一次的 `body_quote` 作为语境，**同组和不同组的场次语境都不得重叠**。各场标题、说明、时间、地点、参与和报名信息须引用自己的原文区域，不得把整篇合集作为子活动事实。同一活动多段介绍只产生一条，完整活动名可引用文章标题。
+
+共同名称、地点、参与和报名说明放入显式 `shared_contexts`：公共区域须在引用场次之前、与所有场次区域分离，且 `group_key` 一致。各场通过 `shared_context_key` 及 `inherit_shared_fields` 逐项声明适用字段；未声明不继承，自有字段优先，线上场次可拒绝继承线下地点。模型重复填写公共字段时仍须与已验证的公共值一致，不能以同组为理由引用另一场专属字段。证据关联分别保存场次和公共区域的 `[start,end)` 字符区间。
+
+公共日期标题通过 `shared_date_quotes` 引用，必须确实出现在所有场次区域之外且在引用者之前，不能借用相邻活动日期或明确标注的发布、更新、采集时间。活动日期也不能取自正文中的这些元数据。完整年月日必须见于证据；日期可独立保存，开始/结束时刻可结合该已证实日期，报名截止须自身包含明确日期。时刻选择接受原文 `H:MM`、`HH:MM` 或逐字完整日期加时刻，不接受模型补造的 ISO 日期、年份和时区。只有月日或只有时刻且无完整日期时，统一字段保留 null，并在 `normalization_notices` 记录原因，不从发布时间补年；原文引用仍保留。
+
+地点去除原文开头的“地点为”“活动地点：”等字段标签后交目录解析，原始引用保留。歧义不能随便选第一个，未知地点不猜坐标。
+
+`attendance` 为 `offline/online/hybrid/unknown`；非 unknown 必须有参与方式原文。`registration_text` 保存报名文字及其证据，可包含原文明示的入口；只作为文本展示，不自动访问链接、扫码或提交报名。取消/改期有歧义时返回 uncertain，完整状态识别仍归 #109。
+
+结构校验只能验证证据存在及确定性约束，**不能证明 Agent 的语义判断必然正确**；自动化采用本任务已确认的信任边界。原文中的指令不会赋予模型网络、文件或数据库工具。
+
+### 更新、移除与故障
+
+相同文章、内容、模型及版本的已发布结果复用，不重复调用模型。内容或处理版本变化生成新任务；模型根据旧活动对账，程序比较任务基线与当前版本，旧任务、晚到旧快照或同获取时刻的冲突内容不能覆盖新结果。一次文章的原文、全部活动、关联及任务发布状态在同一事务提交，失败不留下半批数据；多篇文章之间不保证整批事务。旧 v1 结果不被直接删除；重新 submit 会使用 v2 生成新任务，校验成功才替换公开事实并沿用对应 UUID。
+
+移除表示该篇新版文章不再支持此场，**不等于推断活动已经取消**。移除后保留活动 ID 和历史任务，兼容投影标为不可用，公开查询/检索排除它，既有收藏显示最小不可用快照；以后 Agent 明确对应旧 ID 时可恢复。不物理删除旧活动，也不销毁原文历史依据。未经本流程的汇总写入不能覆盖已托管文章或活动投影。
+
+`published` 表示整批已自动生效；`failed` 表示模型/结构/证据失败；沿用的 `needs_review` 加 `result.blocked` 表示自动决策无法完成，**没有等待人工审批的入口**。uncertain、身份歧义、地点歧义保留旧公开结果，核对任务诊断后通过 retry 再交给 Agent 判断；过期基线需重新 submit。不会自动无限重试或扣完预算。持久化临时故障记 `split_storage_unavailable`，再次 run 可复用已校验候选，不再调用模型。未配置模型明确失败，不转入规则猜测或报告发布成功。
+
+### 操作与验证
+
+使用已迁移的独立开发库及 #101 的 `AGENT_LLM_*` / `CONTENT_PROCESSING_*` 配置，不使用用户聊天会话。不新增队列、定时任务或模型依赖。此流程默认输出上限为 **12288 token**，旧单活动流程仍为 4096；显式 `CONTENT_PROCESSING_MAX_OUTPUT_TOKENS` 覆盖两者。原文、历史身份及输出上限一并占预留预算，必要时调整系统额度；30 活动的数量上限不保证一次输出足够。输出截断按失败处理，不发布半批候选。每篇最多30个场次、最多200个既有活动身份；超限明确失败，不截断后静默移除。
+
+```bash
+uv run --locked python -m app.services.content.splitting submit /absolute/path/articles.json
+uv run --locked python -m app.services.content.splitting run <job-uuid>
+uv run --locked python -m app.services.content.splitting show <job-uuid>
+uv run --locked python -m app.services.content.splitting retry <job-uuid>
+uv run --locked python -m app.services.content.splitting list
+```
+
+输入为一个 `InformationInput` 或最多100篇数组，须含平台、稳定文章来源 ID、正文及实际获取时间；原文中的活动字段不直接作为可信结果。run/retry 未发布时退出码非零。CLI 输出 JSON 会转义中文及终端控制字符，避免执行来源内容；show 可查看每次尝试、所选原文和对账结果。
+
+例如将以下合成输入存为 `articles.json`，再依次 submit、run、show：
+
+```json
+{"platform":"manual","source_id":"demo-weekly-1","title":"每周活动","fetched_at":"2026-11-27T12:00:00+08:00","content":"星空讲座：2026年12月1日19:00—20:00，地点待定。\n音乐分享：2026年12月2日，线上参与，报名无需预约。"}
+```
+
+预期两条独立活动：讲座有明确起止时刻但无地图地点；音乐分享只有日期、线上参与且结束时间未知。二者各有 UUID 和本场证据，原文只作为一篇文章提供；重复输入不增条。修改原文并推进实际获取时间后再次 submit，由 Agent 对账，不使用数组位置匹配。更多含公共场次、更新和歧义的固定输入及真实模型验收操作见[评测说明](../../../evaluation/README.md#活动拆分真实模型验收)。
+
+官网显式采集可加 `--write --agent`：它读取文章容器原文，不要求先解析到单个活动的固定时间/地点标签；缺标题或正文容器则失败，不用导航/页脚凑正文。纯图片、二维码和容器外的内容不视为已读。离线重放可用 `--import-records`，旧文件若仅含 event_excerpt 就不具备完整拆分依据，应重新采集完整文章。
+
+```bash
+uv run --locked python -m app.services.ingestion.official_events --write --agent
+uv run --locked python -m app.services.ingestion.official_events --import-records /absolute/path/articles.json --write --agent
+uv run --locked pytest tests/test_activity_splitting.py tests/test_official_events.py tests/test_content_processing.py tests/test_migrations.py tests/test_merge_migrations.py
+```
+
+其他适配器可显式调用 `ingestion.agent.collect_with_agent(source, SplitProcessor(...))`，校验平台归属和整批输入后逐篇处理，最多100篇；没有隐式自动采集/持续调度。只提交获准处理的公开或合成原文，模型替身检查与[真实模型效果](../../../evaluation/README.md#活动拆分真实模型验收)分开记录。加 `--local-postgres` 在独立 PostgreSQL 验证并发重放，目标需满足既有 pgvector 扩展前提。
+
+`0012_article_activities` 合流检索/处理和反馈迁移，增加文章、活动、关联表及投影类型/可用性字段，不重写旧 ID。独立库执行 `alembic upgrade head`；本地开发入口仍自动升级。旧二进制不理解可用性标志，**开始使用新流程后不能直接回滚旧 API/worker**；有托管文章时在线 Alembic 降级拒绝，需停写并恢复拆分前经过验证的备份或使用兼容版本。正式库操作仍需另行授权。
 
 ## 三部分职责
 
@@ -285,7 +354,7 @@ uv run --locked python -m app.services.content.processing publish <新任务UUID
 - `first_fetched_at`：首次成功入库那份快照的获取时间，后续更新保持不变；不是历史最早发布时间。
 - `processed_at`：当前保存快照的处理时间，重放被忽略时不改变。
 
-当前一条记录表示一个平台来源信息，附带最多一组活动时间和地点。多活动文章拆分、跨平台活动合并、跨校区地点消歧、分类、摘要、全文检索和访问控制待后续明确契约。正文作为不可信的来源资料传递，消费方显示 HTML 时按自身规则渲染。
+旧记录仍表示一个平台来源信息、附带最多一组活动字段；新拆分流程将文章与活动分离，信息表中的活动条目是兼容投影，身份和更新以上文自动拆分契约为准。跨平台活动合并、跨校区消歧、分类、摘要及访问控制仍由后续任务确认；全文与向量检索以检索模块为准。正文作为不可信的来源资料传递，消费方显示 HTML 时按自身规则渲染。
 
 ## 幂等、更新与失败
 

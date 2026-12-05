@@ -12,7 +12,9 @@ class InformationProvider:
 
     def get(self, information_id: UUID) -> Information | None:
         record = self.repository.get(information_id)
-        return Information.model_validate(record) if record is not None else None
+        return (
+            Information.model_validate(record) if record is not None and record.available else None
+        )
 
     def list(self, query: InformationQuery | None = None) -> tuple[Information, ...]:
         return tuple(

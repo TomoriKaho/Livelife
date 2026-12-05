@@ -14,7 +14,9 @@ def excerpt(content: str) -> str:
 
 def list_articles(session: Session, query: ContentQuery) -> ContentPage:
     records = InformationProvider(session).list(
-        InformationQuery(**query.model_dump(exclude={"limit"}), limit=query.limit + 1)
+        InformationQuery(
+            **query.model_dump(exclude={"limit"}), limit=query.limit + 1, exclude_activities=True
+        )
     )
     return ContentPage(
         items=[

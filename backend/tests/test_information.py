@@ -375,6 +375,8 @@ def test_information_service_has_only_registered_business_adapters():
     assert paths == {
         "/test/hello",
         "/content/articles",
+        "/content/activities",
+        "/content/activities/{identity}",
         "/health/live",
         "/health/ready",
         "/agent/sessions",

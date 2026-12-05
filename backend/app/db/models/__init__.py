@@ -1,6 +1,7 @@
 """ORM 模型包；新增业务模型后在此导入，供 Alembic 收集完整 metadata。"""
 
 from app.db.models.accounts import EmailVerificationCode, User, UserSession
+from app.db.models.activity import ActivityRecord, ActivitySource, SourceArticle
 from app.db.models.agent import AgentIpWindow, AgentMessage, AgentSession, AgentUserUsage
 from app.db.models.base import Base
 from app.db.models.favorite import ActivityFavorite
@@ -11,6 +12,9 @@ from app.db.models.profile import UserInterest, UserProfile
 from app.db.models.retrieval import RetrievalChunk, RetrievalState
 
 __all__ = [
+    "ActivityRecord",
+    "ActivitySource",
+    "SourceArticle",
     "ActivityFavorite",
     "AgentIpWindow",
     "AgentMessage",

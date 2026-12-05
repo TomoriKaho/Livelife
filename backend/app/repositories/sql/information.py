@@ -69,7 +69,17 @@ class InformationRepository:
         return self.session.scalars(statement.execution_options(populate_existing=True)).one()
 
     def statement(self, query: InformationQuery):
-        statement = select(InformationRecord)
+        statement = select(InformationRecord).where(InformationRecord.available.is_(True))
+        if query.exclude_activities:
+            statement = statement.where(InformationRecord.record_kind != "activity")
+        if query.activity_objects_only:
+            statement = statement.where(
+                or_(
+                    InformationRecord.record_kind == "activity",
+                    InformationRecord.activity_date.is_not(None),
+                    InformationRecord.activity_start_at.is_not(None),
+                )
+            )
         if query.events_only:
             statement = statement.where(
                 InformationRecord.activity_start_at.is_not(None),
