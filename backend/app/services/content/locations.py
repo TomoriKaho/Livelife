@@ -16,19 +16,52 @@ def normalize_location(text: str) -> str:
 
 def room_and_floor(suffix: str) -> tuple[str | None, str | None]:
     suffix = suffix.lstrip(" ,，:：")
+    zone_match = re.match(r"东区|西区|北配楼|南配楼", suffix)
+    zone = zone_match[0] if zone_match else ""
+    if zone_match:
+        suffix = suffix[zone_match.end() :].lstrip(" ,，:：")
     floor_match = re.match(r"(?:地下)?第?[一二三四五六七八九十0-9]+(?:层|楼)", suffix)
     floor = floor_match[0] if floor_match else None
     if floor_match:
         suffix = suffix[floor_match.end() :].lstrip(" ,，:：")
+    if not zone:
+        zone_match = re.match(r"东区|西区|北配楼|南配楼", suffix)
+        if zone_match:
+            zone = zone_match[0]
+            suffix = suffix[zone_match.end() :].lstrip(" ,，:：")
     room_match = re.match(
         r"(?:(?:培训)?教室|会议室|房间)?([a-z]?\d{2,4}[a-z]?)(?![年月日:])(?=$|[^a-z0-9])",
         suffix,
     )
-    room = room_match[1].upper() if room_match else None
+    if room_match:
+        room = room_match[1].upper()
+        room_end = room_match.end()
+    else:
+        # Preserve an explicitly written space name, without establishing an indoor position.
+        # The frontend's sourced catalogue resolves exact aliases or leaves it unplaced.
+        room_match = re.match(
+            r"([^\d,，:：;；、/+和及()（）]{0,24}?"
+            r"(?:报告厅|鉴赏厅|展阅厅|展厅|阅览室|阅览厅|参阅厅|会议室|研讨室|"
+            r"培训中心|借还总台|借书处|享阅厅|研修专座|文献中心|文献室))",
+            suffix,
+        )
+        room = room_match[1] if room_match else None
+        room_end = room_match.end() if room_match else 0
+        qualifier = re.match(r"\((?:中文|外文)\)", suffix[room_end:]) if room else None
+        if qualifier:
+            room += qualifier[0]
+            room_end += qualifier.end()
+        if room_match and re.match(r"(?:[(（]?[a-z]?\d|附近|门口|外|旁|楼下)", suffix[room_end:]):
+            # Do not discard a conflicting explicit number or an outside/nearby qualifier.
+            room = None
     # A single room field cannot represent a list or range of rooms.
-    if room_match and re.match(r"(?:室)?[/、,，和及至-][a-z]?\d", suffix[room_match.end() :]):
+    if room_match and re.match(
+        r"(?:室)?[/、,，和及至-](?:(?:东区|西区|北配楼|南配楼)?[a-z]?\d|[^\d,，;；、/+]{0,24}"
+        r"(?:厅|室|中心|专座|总台|处))",
+        suffix[room_end:],
+    ):
         room = None
-    return room, floor
+    return zone + room if room else None, floor
 
 
 class LocationResolver:

@@ -52,7 +52,7 @@ class LocationResolution(BaseModel):
     method: Literal["alias", "explicit", "none"] = "none"
     matched_alias: str | None = None
     evidence: str | None = None
-    resolver_version: str = "campus-alias-v3"
+    resolver_version: str = "campus-alias-v4"
 
 
 class InformationFields(BaseModel):
