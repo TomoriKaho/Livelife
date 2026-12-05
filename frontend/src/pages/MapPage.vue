@@ -325,6 +325,9 @@ async function locate({ requestHeading = false } = {}) {
 async function setMode(value) {
   if (value === mode.value) return;
   if (mode.value === '2d') planView.value = scene.value?.getView();
+  // 普通模式切换应聚焦当前选中目标，不能沿用上一轮二维视角。
+  // 详情返回直接恢复快照，不经过此处，仍保留用户的平移和缩放。
+  if (value === '2d' && (selected.value || focusPoint.value)) planView.value = null;
   sceneView.value = null;
   // 两种地图共用建筑、楼层和抽屉状态，切换后继续查看同一处活动。
   mode.value = value; search.value = '';
