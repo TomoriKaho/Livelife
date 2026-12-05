@@ -27,7 +27,12 @@ def activity_detail(session, identity):
         )
         .outerjoin(SourceArticle, SourceArticle.id == ActivitySource.article_id)
         .outerjoin(parent, parent.id == SourceArticle.information_id)
-        .where(InformationRecord.id == identity, InformationRecord.available.is_(True))
+        .where(
+            InformationRecord.id == identity,
+            InformationRecord.available.is_(True),
+            InformationRecord.record_kind != "article",
+            InformationRecord.platform != "demo",
+        )
         .order_by(SourceArticle.id)
         .execution_options(populate_existing=True)
     ).all()

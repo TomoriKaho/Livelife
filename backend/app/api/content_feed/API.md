@@ -32,7 +32,9 @@ ActivityDetail 的 information 增加 activity_end_date（含该日）、activit
 
 content仅承载本活动选中事实，不代表完整文章；可包含显式声明适用于本场的公共说明，不能因同组而串用其他场次的事实。source_url指向实际来源。source_span为关联处理任务原文中的 Unicode 码点区间 `[start,end)`，不是 UTF-16、字节或 HTML 偏移，不能套用到更新后的正文；字段quote及任务快照一起构成证据。存在公共信息时 evidence.shared_context 保存公共字段及独立 source_span，inherit_shared_fields 表示本场声明继承的字段；normalization_notices 记录缺少年份/完整日期导致统一时间字段保留 null 等原因。活动ID不随数组顺序改变，同一场混合线上线下为一条，不同场次各有ID并可共用group_id。attendance为offline/online/hybrid/unknown，registration_text为原文文字或null，不自动访问其链接。
 
-缺失字段保留null。尚未接管的旧单活动也可读取，group_id=null、attendance=unknown、sources=[]，不补造处理证据。不存在或不可用返回404，非法UUID/查询返回422，数据库未配置返回503；成功响应禁止缓存。移除活动排除公开列表和检索，已有收藏保留最小不可用快照。本接口不代表#102前端详情已接入。
+缺失字段保留null。尚未接管的旧单活动也可读取，group_id=null、attendance=unknown、sources=[]，不补造处理证据。详情仅公开可用活动及符合活动字段条件的旧单活动；文章、demo 平台及已下架投影/活动均返回404，不因文章携带时间/地点元数据而作为另一个活动公开。当前信息库没有逐条可见性授权字段，只能导入允许公开分发的资料，详情不返回 raw_content/raw_payload。
+
+不存在或不可公开读取返回404，非法UUID/查询返回422，数据库未配置返回503；成功及详情404响应禁止缓存。404不区分不存在与下架，前端不据网络错误推断下架。`information.source_name` 是来源名称而非主办方，`published_at` 是来源原文发布时间、`fetched_at` 是最新获取时间、`processed_at` 是信息处理更新时间；三者不互相补造。正文与来源证据按纯文本提供，客户端只允许 HTTP(S) 外链，不执行来源脚本。移除活动排除公开列表和检索，已有收藏保留最小不可用快照。前端统一入口、错误及返回规则见[详情说明](../../../../frontend/src/pages/detail/README.md)。
 
 对已拆分文章，`GET /content/articles`只展示原文一次、排除子活动投影，旧记录保持兼容。
 

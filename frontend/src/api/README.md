@@ -69,6 +69,10 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 
 [`map-activities.ts`](map-activities.ts) 复用平台地址、Android 状态与后端 SHA 校验，调用标准 `GET /locations/activities`。传递设备经纬度、时间戳、半径、关键词与时间窗口；翻页固定服务端返回的时间边界，校验结构化地点、距离、活动及分页字段，按 ID 去重。十秒超时、旧请求取消、迟到响应与定位失效处理在 [`useNearbyActivities.ts`](../pages/map/useNearbyActivities.ts) 中维护。正式字段见[地图接口](../../../backend/app/api/locations/API.md)，启动步骤见[地图联调](../pages/map/README.md#本地信息系统联调)。
 
+## 公开活动详情
+
+公开活动详情由 [`activities.ts`](activities.ts) 匿名读取，契约、编号/响应及外链校验在 [`activity-contract.ts`](activity-contract.ts)。404 与网络、503、格式错误分开；页面请求代次、15 秒超时和离页取消见[详情模块](../pages/detail/README.md)，不因读取失败清除已确认收藏或回退样例。详情、日历、地图及收藏通过同一个活动 UUID 跳转。
+
 ## 活动收藏
 
 [`favorites.ts`](favorites.ts) 使用账户 Bearer 调用[收藏 API](../../../backend/app/api/favorites/API.md)，实现幂等 PUT/DELETE、分页、最多 100 个 ID 的批量状态及本人收藏摘要。十秒超时、响应结构/安全外链校验、Android 安装包状态和预览后端 SHA 门禁均在请求层执行；401 只在仍为原凭证时清除会话。服务端按登录态确定所有者，客户端不提交 user_id。

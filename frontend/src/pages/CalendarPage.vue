@@ -19,7 +19,7 @@ export const pageMeta = {
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import { activityLabels } from '../api/activities';
+import { activityLabels, activityDetailRoute } from '../api/activities';
 import { useCalendarActivities } from './calendar/useCalendarActivities';
 import AppIcon from '../components/AppIcon.vue';
 import FavoriteButton from '../components/FavoriteButton.vue';
@@ -284,7 +284,7 @@ function dayPencil(key) {
     <div v-if="selectedEvents.length" class="agenda">
       <article v-for="item in selectedEvents" :key="item.id" v-sketch class="event-card sketch sketch-white sketch-cast" :class="{ 'is-cancelled': item.activity_status === 'cancelled' }" :data-cast="categoryOf(item).pencil">
         <span class="accent" :data-accent="categoryOf(item).pencil" aria-hidden="true"></span>
-        <RouterLink class="event-link" :to="{ path: '/detail', query: { id: item.id } }" :data-event-id="item.id">
+        <RouterLink class="event-link" :to="activityDetailRoute(item)" :data-event-id="item.id">
           <span v-sketch class="badge sketch pencil-fill sketch-cast" :data-pencil="categoryOf(item).pencil" :data-cast="categoryOf(item).pencil">
             <CalendarIcon :name="categoryOf(item).icon" />
           </span>

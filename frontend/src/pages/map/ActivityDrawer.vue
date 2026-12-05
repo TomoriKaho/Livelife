@@ -16,7 +16,9 @@ function setState(value) {
   if (content.value) content.value.scrollTop = 0;
 }
 function collapse() { setState('middle'); }
-defineExpose({ collapse, setState, getState: () => state.value });
+defineExpose({ collapse, setState, getState: () => state.value,
+  getScroll: () => content.value?.scrollTop || 0,
+  setScroll: value => { if (content.value) content.value.scrollTop = value; } });
 
 function start(x, y, fromHandle) {
   gesture = { x, y, deltaX: 0, deltaY: 0, height: height.value, fromState: state.value,

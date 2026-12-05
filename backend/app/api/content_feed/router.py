@@ -50,7 +50,9 @@ def articles(
     return list_articles(session, query)
 
 
-@router.get("/activities", response_model=ActivityPage)
+@router.get(
+    "/activities", response_model=ActivityPage, responses={503: {"description": "数据库未配置"}}
+)
 def activities(
     response: Response,
     session: Annotated[Session, Depends(get_session)],
@@ -75,7 +77,10 @@ def activities(
 @router.get(
     "/activities/{identity}",
     response_model=ActivityDetail,
-    responses={404: {"description": "Activity unavailable"}},
+    responses={
+        404: {"description": "活动不存在或不可公开读取"},
+        503: {"description": "数据库未配置"},
+    },
 )
 def activity(
     identity: UUID, response: Response, session: Annotated[Session, Depends(get_session)]
@@ -83,5 +88,5 @@ def activity(
     response.headers["Cache-Control"] = "no-store"
     result = activity_detail(session, identity)
     if result is None:
-        raise HTTPException(404, "Activity unavailable")
+        raise HTTPException(404, "Activity unavailable", headers={"Cache-Control": "no-store"})
     return result

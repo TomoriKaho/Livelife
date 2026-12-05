@@ -6,12 +6,12 @@ export const pageMeta = { key: 'map', id: 'D-02', title: '活动地图', placeho
 import { registerBackHandler } from '../platform/android-navigation';
 import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { sessionShuffle } from '../data/session-style';
-import { RouterLink, useRoute } from 'vue-router';
-import { activityDetailRoute } from '../data/favorites.js';
+import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
+import { mapBrowseContext } from './map/browse-context';
 import FavoriteButton from '../components/FavoriteButton.vue';
-import { favoriteDetail, isInformationId } from '../api/favorites';
-import { authState } from '../api/auth';
-import { activityLabels } from '../api/activities';
+import { isInformationId } from '../api/favorites';
+import { activityLabels, activityDetailRoute, activityMapSummary, fetchActivity } from '../api/activities';
+import { timeLabel } from './calendar/time';
 import AppIcon from '../components/AppIcon.vue';
 import ActivityDrawer from './map/ActivityDrawer.vue';
 import IndoorExplorer from './map/IndoorExplorer.vue';
@@ -29,6 +29,7 @@ import { profileFor } from './map/model-profiles.mjs';
 const CampusScene = defineAsyncComponent(() => import('./map/CampusScene.vue'));
 const CampusPlan = defineAsyncComponent(() => import('./map/CampusPlan.vue'));
 const route = useRoute(), focusPoint = ref(null), routedActivity = ref(null);
+const restoredBrowse = mapBrowseContext.take(window.history.state?.position);
 const mode = ref('3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
 const selectedRoom = ref(null);
 watch([selected, floor], () => { selectedRoom.value = null; }, { flush: 'sync' });
@@ -43,7 +44,9 @@ const deviceLocation = ref(null), outsideCampus = ref(false);
 const liveDetail = ref(null);
 const favoriteRouteError = ref('');
 const favoriteRouteLoading = ref(false);
+const requestedActivityId = ref(null);
 let favoriteRouteGeneration = 0;
+let routeController = null;
 const { items: matchedActivities, buildings: nearbyBuildings, radius, keyword, today, state: activityState, message: activityMessage, retry: refreshActivities } = useNearbyActivities();
 const nearbyActivities = matchedActivities;
 const drawer = ref(null), mapFocusInset = ref(180), drawerOcclusion = ref(180), drawerExpandedHeight = ref(540);
@@ -52,7 +55,7 @@ function onDrawerLayout({ occlusionHeight, expandedHeight }) {
   drawerOcclusion.value = occlusionHeight;
   drawerExpandedHeight.value = expandedHeight;
 }
-const planView = ref(null);
+const planView = ref(null), sceneView = ref(null);
 let drawerBeforeSelection = null, latestOrientation = null, latestNativeHeading = null, latestWebSensorHeading = null, deviceHeadingFrame = 0;
 let stopNativeHeading = null, headingListenerGeneration = 0;
 let centerAfterNextLocation = false;
@@ -100,7 +103,7 @@ function activityInk(type) { return pencilInk[activityPencil(type)] || pencilInk
 function buildingPencil(id) { return venuePencil[id] || 'yellow'; }
 function startTime(time) { return time.split('–')[0]; }
 function liveTime(value) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)); }
-function liveTimeRange(item) { return item.start_at ? `${liveTime(item.start_at)}${item.end_at ? `–${liveTime(item.end_at)}` : ' 开始（结束时间未知）'}` : '开始时间待定'; }
+function liveTimeRange(item) { return 'activity_date' in item ? timeLabel(item) : item.start_at ? `${liveTime(item.start_at)}${item.end_at ? `–${liveTime(item.end_at)}` : ' 开始（结束时间未知）'}` : '开始时间待定'; }
 const locationState = computed(() => locationTrackingState.value === 'located' && outsideCampus.value ? 'outside-campus' : locationTrackingState.value);
 const locationHint = computed(() => ({
   locating: '正在获取当前位置…',
@@ -204,8 +207,9 @@ async function requestDeviceHeadingPermission() {
   if (typeof requestPermission !== 'function') return;
   try { await requestPermission.call(orientationEvent); } catch { /* requires an explicit user gesture on some browsers */ }
 }
-function openLiveActivity(activity) {
-  favoriteRouteGeneration++; favoriteRouteLoading.value = false;
+function openLiveActivity(activity, { preserveRequest = false } = {}) {
+  if (!preserveRequest) { favoriteRouteGeneration++; routeController?.abort(); requestedActivityId.value = null; }
+  favoriteRouteLoading.value = false;
   favoriteRouteError.value = ''; routedActivity.value = null;
   if (!selected.value) drawerBeforeSelection = drawer.value?.getState() ?? 'middle';
   selected.value = activity.building; liveDetail.value = activity; detail.value = null;
@@ -246,7 +250,7 @@ const removeBackHandler = registerBackHandler(() => {
   if (search.value) { search.value = ''; return true; }
   return false;
 });
-onBeforeUnmount(() => { favoriteRouteGeneration++; removeBackHandler(); cancelAnimationFrame(deviceHeadingFrame); stopDeviceHeadingListener(); });
+onBeforeUnmount(() => { favoriteRouteGeneration++; routeController?.abort(); removeBackHandler(); cancelAnimationFrame(deviceHeadingFrame); stopDeviceHeadingListener(); });
 function closeDetail() {
   detail.value = null;
   drawer.value?.setState(drawer.value?.getState() || 'expanded');
@@ -254,6 +258,7 @@ function closeDetail() {
 function select(id) {
   selectedRoom.value = null;
   favoriteRouteGeneration++;
+  routeController?.abort(); requestedActivityId.value = null;
   favoriteRouteLoading.value = false; favoriteRouteError.value = '';
   focusPoint.value = null; routedActivity.value = null; detail.value = null; liveDetail.value = null;
   if (id) {
@@ -320,37 +325,51 @@ async function locate({ requestHeading = false } = {}) {
 async function setMode(value) {
   if (value === mode.value) return;
   if (mode.value === '2d') planView.value = scene.value?.getView();
+  // 普通模式切换应聚焦当前选中目标，不能沿用上一轮二维视角。
+  // 详情返回直接恢复快照，不经过此处，仍保留用户的平移和缩放。
+  if (value === '2d' && (selected.value || focusPoint.value)) planView.value = null;
+  sceneView.value = null;
   // 两种地图共用建筑、楼层和抽屉状态，切换后继续查看同一处活动。
   mode.value = value; search.value = '';
   await nextTick();
 }
-async function applyActivityRoute() {
-  const raw = route.query.activity;
+async function applyActivityRoute(restoreId = null, { preserveBrowse = false } = {}) {
+  const raw = typeof restoreId === 'string' ? restoreId : route.query.activity;
   const id = Array.isArray(raw) ? raw[0] : raw;
-  const generation = ++favoriteRouteGeneration, revision = authState.revision;
+  const generation = ++favoriteRouteGeneration;
+  routeController?.abort();
   favoriteRouteError.value = '';
   favoriteRouteLoading.value = false;
+  requestedActivityId.value = null;
+  liveDetail.value = null; routedActivity.value = null;
   if (id && isInformationId(id)) {
-    // A delayed first GPS fix must not override this explicit saved-activity route.
+    // Explicit public activity routes work without login or a GPS fix.
     centeredOnDevice = true;
     favoriteRouteLoading.value = true;
-    liveDetail.value = null; routedActivity.value = null;
+    requestedActivityId.value = id; focusPoint.value = null;
+    const active = new AbortController(); routeController = active;
+    const timeout = setTimeout(() => active.abort(), 15000);
     try {
-      const item = await favoriteDetail(id);
-      if (generation !== favoriteRouteGeneration || revision !== authState.revision) return;
-      if (!item.available || !item.place?.building_id) { favoriteRouteError.value = '收藏活动已不可用或没有可显示的地图地点。'; return; }
+      const item = activityMapSummary(await fetchActivity(id, active.signal));
+      if (generation !== favoriteRouteGeneration) return false;
+      if (!item.building || !campus.buildings.some(building => building.id === item.building)) { favoriteRouteError.value = '活动没有可显示的地图地点，可在活动详情中查看原文。'; return true; }
       centeredOnDevice = true;
-      openLiveActivity({ ...item, location: item.location || item.place.name, building: item.place.building_id, summary: '已收藏活动，完整内容请查看来源原文。' });
-      routedActivity.value = { id: item.id, title: item.title || '收藏活动' };
+      if (preserveBrowse && selected.value === item.building) liveDetail.value = item;
+      else {
+        sceneView.value = null; planView.value = null;
+        openLiveActivity(item, { preserveRequest: true });
+      }
+      routedActivity.value = { id: item.id, title: item.title };
     } catch (error) {
-      if (generation === favoriteRouteGeneration && revision === authState.revision) favoriteRouteError.value = error instanceof Error ? error.message : '收藏活动加载失败。';
+      if (generation === favoriteRouteGeneration) favoriteRouteError.value = active.signal.aborted ? '活动读取超时，请重试。' : error instanceof Error ? error.message : '活动加载失败。';
     } finally {
-      if (generation === favoriteRouteGeneration && revision === authState.revision) favoriteRouteLoading.value = false;
+      clearTimeout(timeout);
+      if (generation === favoriteRouteGeneration) favoriteRouteLoading.value = false;
     }
-    return;
+    return generation === favoriteRouteGeneration;
   }
   const item = activities.find(activity => activity.id === id);
-  if (!item) return;
+  if (!item) { if (id) favoriteRouteError.value = '活动链接无效，请从活动列表重新进入。'; return false; }
   mode.value = '3d';
   await nextTick();
   if (item.building) openActivity(item, { expand: false });
@@ -358,11 +377,41 @@ async function applyActivityRoute() {
   focusPoint.value = item.mapPosition || null;
   routedActivity.value = item;
 }
-onMounted(() => { void startDeviceHeadingListener(); applyActivityRoute(); });
-watch(() => route.query.activity, applyActivityRoute);
-watch(() => authState.revision, () => {
-  if (isInformationId(String(route.query.activity || ''))) { liveDetail.value = null; routedActivity.value = null; void applyActivityRoute(); }
+if (restoredBrowse) {
+  mode.value = restoredBrowse.mode; search.value = restoredBrowse.search;
+  selected.value = restoredBrowse.selected; floor.value = restoredBrowse.floor; selectedRoom.value = restoredBrowse.room;
+  radius.value = restoredBrowse.radius; keyword.value = restoredBrowse.keyword; today.value = restoredBrowse.today;
+  planView.value = restoredBrowse.planView; sceneView.value = restoredBrowse.sceneView;
+  drawerBeforeSelection = restoredBrowse.drawerBeforeSelection;
+  centeredOnDevice = true;
+}
+onBeforeRouteLeave(to => {
+  if (to.path !== '/detail') return;
+  mapBrowseContext.save(window.history.state?.position, {
+    mode: mode.value, search: search.value, selected: selected.value, floor: floor.value, room: selectedRoom.value,
+    radius: radius.value, keyword: keyword.value, today: today.value, liveId: liveDetail.value?.id || null,
+    drawer: drawer.value?.getState() || 'middle', drawerScroll: drawer.value?.getScroll() || 0, drawerBeforeSelection,
+    planView: mode.value === '2d' ? scene.value?.getView() || planView.value : planView.value,
+    sceneView: mode.value === '3d' ? scene.value?.getView() || sceneView.value : sceneView.value,
+  });
 });
+function browseSignature() {
+  return JSON.stringify([mode.value, selected.value, floor.value, selectedRoom.value, search.value,
+    radius.value, keyword.value, today.value, drawer.value?.getState(), drawer.value?.getScroll()]);
+}
+onMounted(async () => {
+  void startDeviceHeadingListener();
+  if (restoredBrowse) {
+    if (restoredBrowse.liveId) {
+      const before = browseSignature();
+      const current = await applyActivityRoute(restoredBrowse.liveId, { preserveBrowse: true });
+      if (!current || before !== browseSignature()) return;
+    }
+    drawer.value?.setState(restoredBrowse.drawer);
+    void nextTick(() => drawer.value?.setScroll(restoredBrowse.drawerScroll));
+  } else void applyActivityRoute();
+});
+watch(() => route.query.activity, () => applyActivityRoute());
 watch(currentLocation, syncDeviceLocation, { immediate: true });
 watch(scene, value => { if (value && !centeredOnDevice) void centerOnDeviceLocation(); });
 // A changed query must not leave an old event detail visible.
@@ -377,7 +426,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
   <section id="page-title" class="map-page" aria-label="燕园活动探索" tabindex="-1">
     <div class="map-rule" aria-hidden="true"></div>
     <div class="map-stage" :class="{ 'building-focus': selected, 'plan-mode': mode === '2d' }" :style="{ '--drawer-occlusion': `${drawerOcclusion}px` }">
-        <CampusScene v-if="mode === '3d'" ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
+        <CampusScene v-if="mode === '3d'" ref="scene" :starting-view="sceneView" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
         <CampusPlan v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
         <span v-if="mode === '3d'" class="campus-caption">北京大学 · 燕园</span><p v-if="locationHint" class="location-note" role="status">{{ locationHint }}</p>
         <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
@@ -403,8 +452,8 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
       </div>
     </div>
     <ActivityDrawer ref="drawer" @measure="mapFocusInset = $event" @layout="onDrawerLayout">
-      <p v-if="favoriteRouteLoading" role="status">正在读取收藏活动…</p>
-      <p v-if="favoriteRouteError" role="alert">{{ favoriteRouteError }}<button type="button" @click="applyActivityRoute">重试</button></p>
+      <p v-if="favoriteRouteLoading" role="status">正在读取活动…</p>
+      <p v-if="favoriteRouteError" role="alert">{{ favoriteRouteError }}<button type="button" @click="applyActivityRoute(requestedActivityId, { preserveBrowse: true })">重试</button><RouterLink v-if="requestedActivityId" :to="activityDetailRoute({ id: requestedActivityId })">查看活动详情</RouterLink></p>
       <details v-if="!selected && !detail" class="query-filters">
         <summary>筛选 · {{ radius }} 米 · {{ today ? '仅今天' : '今天至后天' }}</summary>
         <label>范围 <select v-model.number="radius" aria-label="搜索半径"><option :value="100">100 米</option><option :value="300">300 米</option><option :value="500">500 米</option><option :value="1000">1 千米</option></select></label>
@@ -421,7 +470,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           <p class="intro-fact"><AppIcon name="pin" /><strong>{{ liveDetail.location }}</strong></p>
           <p v-if="activityLabels[liveDetail.activity_status]" role="status">{{ activityLabels[liveDetail.activity_status] }}</p>
           <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `${currentBuilding ? buildingIndoor(currentBuilding).roomTerm || '教室' : '空间'} ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
-          <RouterLink class="intro-more" :to="{ path: '/detail', query: { id: liveDetail.id } }">查看活动详情与变更</RouterLink>
+          <RouterLink class="intro-more" :to="activityDetailRoute(liveDetail)">查看活动详情与变更</RouterLink>
           <a v-if="liveDetail.source_url" class="intro-more live-source" :href="liveDetail.source_url" target="_blank" rel="noopener noreferrer">查看原文 <AppIcon name="chevron" /></a>
           <p v-else class="live-source-note">此信息没有公开原文链接；来源平台：{{ liveDetail.platform }}。</p>
         </section>
@@ -436,7 +485,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
             <h2 v-sketch :key="detail.id" class="intro-name sketch sketch-white sketch-cast" :data-cast="activityPencil(detail.category)">{{ detail.title }}</h2>
             <div class="intro-actions">
               <FavoriteButton :id="detail.id" platform="demo" />
-              <RouterLink class="intro-view" :to="activityDetailRoute(detail)" aria-label="查看活动详情">
+              <RouterLink v-if="isInformationId(detail.id)" class="intro-view" :to="activityDetailRoute(detail)" aria-label="查看活动详情">
                 <span v-sketch class="eye-pencil sketch sketch-white sketch-fill-only" aria-hidden="true"></span>
                 <AppIcon name="eye" />
               </RouterLink>
@@ -446,7 +495,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           <p class="intro-fact"><svg class="intro-solid" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M16 2a10 10 0 0 0-10 11c0 8 10 17 10 17s10-9 10-17A10 10 0 0 0 16 2Zm0 7.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Z" /></svg><strong>{{ placeLine(detail) }}</strong></p>
           <h3 class="intro-heading">活动简介<AppIcon class="title-spark" name="spark" /></h3>
           <p class="intro-copy">{{ detail.description }}</p>
-          <RouterLink v-sketch class="intro-more sketch pencil-fill sketch-cast" data-pencil="yellow" data-cast="yellow" :to="activityDetailRoute(detail)">查看活动详情 <AppIcon name="chevron" /></RouterLink>
+          <p class="live-source-note">演示活动，仅供界面预览。</p>
         </section>
       </template>
       <template v-else-if="currentBuilding">

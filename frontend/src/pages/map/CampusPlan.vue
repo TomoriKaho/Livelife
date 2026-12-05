@@ -257,7 +257,7 @@ onMounted(() => {
   reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)'); ctx = canvas.value.getContext('2d');
   prepare(); resize(); observer = new ResizeObserver(resize); observer.observe(host.value); ready.value = true;
   centeredOnDevice = Boolean(props.deviceLocation);
-  if (props.selected) focusBuilding(); else if (props.focusPoint) focusPlace();
+  if (!props.startingView) { if (props.selected) focusBuilding(); else if (props.focusPoint) focusPlace(); }
 });
 onBeforeUnmount(() => { cancelAnimationFrame(frame); observer?.disconnect(); pointers.clear(); patterns = null; });
 </script>

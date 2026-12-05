@@ -20,55 +20,73 @@ export const pageMeta = {
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import FavoriteButton from '../components/FavoriteButton.vue';
-import { fetchActivity, activityLabels, safeSource, type ActivityDetail } from '../api/activities';
+import { fetchActivity, activityLabels, activityLocationLabel, safeSource } from '../api/activities';
 import { timeLabel } from './calendar/time';
+import { createDetailLoader, emptyDetailState } from './detail/load';
 const route = useRoute(), router = useRouter();
-const detail = ref<ActivityDetail | null>(null), loading = ref(false), error = ref('');
-const formatTimestamp = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hour12: false }).format(new Date(value));
+const state = ref(emptyDetailState());
+const detail = computed(() => state.value.detail);
+const loader = createDetailLoader(fetchActivity, next => { state.value = next; });
+const errorTitle = computed(() => ({ 'invalid-link': '活动链接不完整', unavailable: '活动不存在或已下架', network: '暂时无法连接', timeout: '读取超时', service: '暂时无法读取活动', response: '暂时无法读取活动' })[state.value.errorKind || 'service']);
+const formatTimestamp = (value: string) => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hour12: false }).format(new Date(value)) : '未知';
 const factTime = (value: unknown) => typeof value !== 'string' ? '日期或时间未提供' : /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}（时刻未提供）` : Number.isFinite(Date.parse(value)) ? `${formatTimestamp(value)}（北京时间）` : '日期或时间未提供';
 const item = computed(() => detail.value?.information);
-let generation = 0, controller: AbortController | null = null;
-async function reload() {
-  const current = ++generation; controller?.abort();
-  const active = new AbortController(); controller = active;
-  detail.value = null; error.value = ''; loading.value = true;
-  const timer = setTimeout(() => active.abort(), 15000);
-  try {
-    const id = typeof route.query.id === 'string' ? route.query.id : '';
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('请提供有效的活动链接。');
-    const result = await fetchActivity(id, active.signal);
-    if (generation === current) detail.value = result;
-  } catch (cause) {
-    if (generation === current) error.value = active.signal.aborted ? '活动读取超时，请重试。' : cause instanceof Error ? cause.message : '活动读取失败。';
-  } finally { clearTimeout(timer); if (generation === current) loading.value = false; }
-}
+const originalContent = computed(() => item.value?.content.split('\n[活动变更依据]\n', 1)[0].trim() || '暂无活动说明');
+const sourceLinks = computed(() => {
+  const entries = [{ source_url: item.value?.source_url, title: item.value?.source_name || '活动来源原文', platform: item.value?.platform }, ...(detail.value?.sources || [])];
+  const seen = new Set<string>();
+  return entries.filter(entry => safeSource(entry.source_url) && !seen.has(entry.source_url) && seen.add(entry.source_url));
+});
+const attendanceLabels: Record<string, string> = { online: '线上活动', offline: '线下活动', hybrid: '线上与线下', unknown: '参与方式未提供' };
+const attendanceLabel = computed(() => attendanceLabels[detail.value?.attendance || 'unknown']);
+function reload() { return loader.reload(route.query.id); }
 function back() { if (router.options.history.state.back) router.back(); else void router.replace('/calendar'); }
 watch(() => route.query.id, reload, { immediate: true });
-onBeforeUnmount(() => { generation++; controller?.abort(); });
+onBeforeUnmount(loader.dispose);
 </script>
 <template>
-  <section class="detail-page">
+  <section class="detail-page" :aria-busy="state.loading">
     <button v-sketch class="sketch back" type="button" @click="back">返回</button>
-    <p v-if="loading" role="status">正在读取活动详情…</p>
-    <div v-if="error" role="alert"><p>{{ error }}</p><button v-sketch class="sketch" type="button" @click="reload">重新加载</button></div>
+    <p v-if="state.loading" role="status">正在读取活动详情…</p>
+    <div v-if="state.error" v-sketch class="detail-card detail-error sketch sketch-white" role="alert" :data-error-kind="state.errorKind">
+      <h1 id="page-title" tabindex="-1">{{ errorTitle }}</h1><p>{{ state.error }}</p>
+      <p v-if="state.errorKind === 'unavailable'">该链接对应的活动可能已被移除，请返回活动列表查看其他活动。</p>
+      <RouterLink v-if="state.errorKind === 'invalid-link'" to="/calendar">查看活动日历</RouterLink>
+      <button v-else v-sketch class="sketch retry" type="button" @click="reload">重新加载</button>
+    </div>
     <article v-if="item && detail" v-sketch class="detail-card sketch sketch-white">
-      <p>{{ item.source_name || item.platform }}</p>
-      <h1>{{ item.title || '未提供标题' }}</h1>
+      <p class="detail-eyebrow">ACTIVITY / 活动详情</p>
+      <h1 id="page-title" tabindex="-1">{{ item.title || '未提供标题' }}</h1>
       <strong v-if="activityLabels[item.activity_status]" class="activity-state" role="status">{{ activityLabels[item.activity_status] }}</strong>
-      <p>{{ timeLabel(item) }}</p>
-      <p>{{ item.activity_location || (detail.attendance === 'online' ? '线上活动' : '地点待确认') }}</p>
-      <p v-if="detail.registration_text">{{ detail.registration_text }}</p>
+      <dl class="detail-facts">
+        <div><dt>活动时间</dt><dd>{{ timeLabel(item) }}</dd></div>
+        <div><dt>活动地点</dt><dd>{{ activityLocationLabel(detail) }}</dd></div>
+        <div><dt>参与方式</dt><dd>{{ attendanceLabel }}</dd></div>
+        <div><dt>报名说明</dt><dd>{{ detail.registration_text || '未提供报名说明' }}</dd></div>
+      </dl>
       <FavoriteButton :id="item.id" :platform="item.platform" />
       <h2>原始活动说明</h2>
-      <p class="body">{{ item.content.split('\n[活动变更依据]\n', 1)[0] }}</p>
-      <a v-if="safeSource(item.source_url)" :href="item.source_url" target="_blank" rel="noopener noreferrer">查看来源原文</a>
-      <p v-else>暂无原文链接</p>
-      <small>获取时间：{{ formatTimestamp(item.fetched_at) }}（北京时间）</small>
+      <p class="body">{{ originalContent }}</p>
+      <section class="detail-source" aria-label="活动来源">
+        <h2>来源与更新</h2>
+        <dl class="detail-facts">
+          <div><dt>来源名称</dt><dd>{{ item.source_name || '来源名称未提供' }}</dd></div>
+          <div><dt>来源平台</dt><dd>{{ item.platform }}</dd></div>
+          <div><dt>发布时间</dt><dd>{{ item.published_at ? `${formatTimestamp(item.published_at)}（北京时间）` : '发布时间未知' }}</dd></div>
+          <div><dt>获取时间</dt><dd>{{ formatTimestamp(item.fetched_at) }}（北京时间）</dd></div>
+          <div><dt>信息更新时间</dt><dd>{{ formatTimestamp(item.processed_at) }}（北京时间）</dd></div>
+        </dl>
+        <ul v-if="sourceLinks.length" class="source-links"><li v-for="source in sourceLinks" :key="`${source.platform}:${source.source_url}`">
+          <a :href="source.source_url || undefined" target="_blank" rel="noopener noreferrer">查看来源原文 · {{ source.title || source.platform }}</a>
+        </li></ul>
+        <p v-else>暂无可用的原文链接</p>
+      </section>
       <section v-if="detail.changes.length" aria-label="活动变更记录">
         <h2>活动变更</h2>
         <article v-for="change in detail.changes" :key="change.revision" class="change-record">
           <h3>第 {{ change.revision }} 次变更 · {{ activityLabels[String(change.after.activity_status)] || '恢复举办' }}</h3>
           <p>{{ formatTimestamp(change.announced_at) }}（北京时间）</p>
+          <small>信息确认：{{ formatTimestamp(change.processed_at) }}（北京时间）</small>
           <p v-if="change.before.activity_start_at !== change.after.activity_start_at || change.before.activity_date !== change.after.activity_date">原开始：{{ factTime(change.before.activity_start_at || change.before.activity_date) }} → 当前：{{ factTime(change.after.activity_start_at || change.after.activity_date) }}</p>
           <p v-if="change.before.activity_end_at !== change.after.activity_end_at || change.before.activity_end_date !== change.after.activity_end_date">原结束：{{ factTime(change.before.activity_end_at || change.before.activity_end_date) }} → 当前：{{ factTime(change.after.activity_end_at || change.after.activity_end_date) }}</p>
           <p v-if="change.before.activity_location !== change.after.activity_location">原地点：{{ change.before.activity_location || '未知' }} → 新地点：{{ change.after.activity_location || '待定' }}</p>
@@ -83,6 +101,13 @@ onBeforeUnmount(() => { generation++; controller?.abort(); });
 .detail-page { display: flex; flex-direction: column; gap: 14px; padding: 6px 0 24px; }
 .back { align-self: flex-start; min-width: 64px; min-height: 44px; padding: 8px 16px; border: 0; background: transparent; }
 .detail-card { padding: 20px; min-width: 0; }
+.detail-eyebrow { font-size: 11px; letter-spacing: .1em; color: var(--muted); }
+.detail-facts { display: grid; gap: 12px; margin: 20px 0; }
+.detail-facts div { min-width: 0; display: grid; gap: 3px; }
+dt { color: var(--muted); font-size: 12px; } dd { margin: 0; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.detail-source { border-top: 1px dashed var(--muted); padding-top: 8px; }
+.source-links { list-style: none; padding: 0; }
+.retry { min-height: 44px; padding: 8px 16px; background: transparent; border: 0; }
 h1 { font-size: 26px; line-height: 1.35; overflow-wrap: anywhere; }
 h2 { font-size: 20px; } h3 { font-size: 16px; }
 p, blockquote { line-height: 1.6; overflow-wrap: anywhere; }
