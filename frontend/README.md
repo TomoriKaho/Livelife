@@ -63,6 +63,7 @@ node --test scripts/*.test.mjs
 # 也可以按模块运行：
 npm run test:map
 npm run test:plan
+npm run test:indoor
 npm run test:drawer
 npm run test:osm
 npm run test:composer

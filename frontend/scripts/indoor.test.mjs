@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount, sceneRooms } from '../src/pages/map/indoor.ts';
+import { insideFootprint } from '../src/pages/map/rings.mjs';
+import { ShapeUtils, Vector2 } from 'three';
+
+const catalog = JSON.parse(await readFile(new URL('../src/assets/maps/indoor.json', import.meta.url), 'utf8'));
+const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
+const second = campus.buildings.find(item => item.id === '240825557');
+const library = campus.buildings.find(item => item.id === 'r3249649');
+
+const floorLabels = [
+  ['101', '102', '105', '106', '107', '109'],
+  ['202', '203', '205', '206', '207', '210', '211'],
+  ['301', '302', '304', '306', '307', '308', '309', '311', '313', '314', '315', '316', '317', '318', '319'],
+  ['401', '402', '404', '405', '406', '407', '408', '410', '411', '412', '413', '414', '415', '416', '420', '421', '422', '423', '424', '425'],
+  ['501', '503', '505', '506', '507', '508', '509', '510', '511', '512', '513', '514', '515', '516', '517', '518', '519', '521', '523', '524', '525', '526', '527', '528', '529', '530'],
+];
+
+test('all five aboveground floors retain the 74 source classrooms and historical scope', () => {
+  const building = buildingIndoor(second);
+  assert.equal(building.detail, 'room');
+  assert.deepEqual(building.floors.map(item => item.level), [1, 2, 3, 4, 5]);
+  assert.deepEqual(building.floors.map(floor => floor.rooms.map(room => room.label)), floorLabels);
+  assert.equal(building.floors.flatMap(floor => floor.rooms).length, 74);
+  assert.ok(building.floors.every(item => item.detail === 'room' && item.plan && item.sceneProjection));
+  const [source] = indoorSources(building);
+  assert.equal(source.publishedAt, '2007-09-08');
+  assert.equal(source.currentVerified, false);
+  assert.equal(source.imageSha256.length, 64);
+  assert.equal(building.floors[0].plan.georeferenced, false);
+  const ids = new Set();
+  for (const entry of catalog.buildings) {
+    assert.ok(campus.buildings.some(item => item.id === entry.buildingId));
+    for (const floor of entry.floors) {
+      assert.ok(!ids.has(floor.id)); ids.add(floor.id);
+      for (const room of floor.rooms) {
+        assert.ok(!ids.has(room.id)); ids.add(room.id);
+        assert.ok(room.polygon.length >= 3);
+        assert.ok(insideFootprint(room.labelPoint, { points: room.polygon }));
+        for (const [x, y] of [...room.polygon, room.labelPoint]) {
+          assert.ok(Number.isFinite(x) && Number.isFinite(y));
+          assert.ok(x >= 0 && x <= floor.plan.viewBox[2] && y >= 0 && y <= floor.plan.viewBox[3]);
+        }
+      }
+    }
+  }
+});
+
+test('each registered classroom resolves to its own floor; non-classrooms stay unplaced', () => {
+  for (const floor of buildingIndoor(second).floors) {
+    for (const room of floor.rooms) {
+      const position = resolveIndoorLocation(second, { room: room.label });
+      assert.equal(position.floor.id, floor.id);
+      assert.equal(position.room.id, room.id);
+      assert.equal(resolveIndoorLocation(second, { room: room.label, floor: `${floor.level}F` }).room.id, room.id);
+      assert.equal(resolveIndoorLocation(second, { room: room.label, floor: `${floor.level === 5 ? 1 : floor.level + 1}F` }).status, 'conflict');
+    }
+  }
+  for (const room of ['201', '204', '208', '209', '303', '305', '312', '417', '419', '502', '520', '522']) {
+    assert.equal(resolveIndoorLocation(second, { room }).status, 'building');
+  }
+});
+
+test('room positions match curated aliases only, never infer a floor from room digits', () => {
+  const position = resolveIndoorLocation(second, { room: '１０１' });
+  assert.equal(position.room.label, '101');
+  assert.equal(position.floor.level, 1);
+  assert.equal(resolveIndoorLocation(second, { room: '208' }).status, 'building');
+  assert.equal(resolveIndoorLocation(second, { room: '101/102' }).room, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '二层' }).status, 'conflict');
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '二层' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '地下1层' }).room, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '999', floor: '第二层' }).floor.level, 2);
+  assert.equal(resolveIndoorLocation(second, { room: '101', floor: '一层' }).room.label, '101');
+});
+
+test('unverified building has no pretend floors; external appearance profiles cannot opt in', () => {
+  assert.equal(buildingIndoor({ id: '444991872', levels: 4 }).floors.length, 0);
+  assert.equal(buildingIndoor({ id: 'unknown' }).detail, 'building');
+  for (const levels of [-1, 0, 1.5, 100000, NaN]) assert.equal(buildingIndoor({ id: 'unknown', levels }).floors.length, 0);
+  const reported = { id: 'reported', levels: 3 };
+  assert.equal(buildingIndoor(reported).detail, 'floor');
+  assert.equal(resolveIndoorLocation(reported, { room: '301' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(reported, { floor: '三层' }).floor.level, 3);
+  assert.equal(resolveIndoorLocation(reported, { floor: '地下三层' }).floor, undefined);
+  assert.equal(resolveIndoorLocation({ id: 'tall', levels: 12 }, { floor: '十二层' }).floor.level, 12);
+});
+
+test('same room number cannot link an activity into another building', () => {
+  const other = { id: 'different-building', levels: 5 };
+  assert.equal(resolveIndoorLocation(other, { room: '101' }).room, undefined);
+  assert.equal(resolveIndoorLocation(other, { room: '101' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(second, null).floor, undefined);
+});
+
+test('partial floor catalogs do not pretend to establish contiguous 3D levels', () => {
+  const building = buildingIndoor(second);
+  assert.equal(floorGeometryCount(building), 5);
+  assert.equal(floorGeometryCount({ ...building, floorsComplete: false, floors: [building.floors[0]] }), 0);
+  assert.equal(floorGeometryCount({ ...building, floors: [building.floors[2]] }), 0);
+  assert.equal(floorGeometryCount({ ...building, floors: [building.floors[0], building.floors[2]] }), 0);
+});
+
+test('illustrative 3D rooms retain source identities and stay within the building', () => {
+  for (const floor of buildingIndoor(second).floors) {
+    const rooms = sceneRooms(second, floor.level);
+    assert.deepEqual(rooms.map(room => room.id), floor.rooms.map(room => room.id));
+    for (const room of rooms) {
+      assert.ok(room.polygon.every(point => insideFootprint(point, second)));
+      assert.ok(insideFootprint(room.labelPoint, second));
+      for (const [index, point] of room.polygon.entries()) {
+        const previous = room.polygon[(index + room.polygon.length - 1) % room.polygon.length];
+        assert.ok(insideFootprint([(point[0]+previous[0])/2, (point[1]+previous[1])/2], second));
+      }
+    }
+    assert.equal(floor.plan.georeferenced, false);
+  }
+  assert.deepEqual(sceneRooms(second, 6), []);
+  assert.deepEqual(sceneRooms({ ...second, id: 'unregistered' }, 1), []);
+  assert.deepEqual(sceneRooms({ ...second, points: [[0,0],[1,0],[1,1],[0,1],[0,0]] }, 1), []);
+  assert.equal(buildingIndoor(second).floors[0].plan.georeferenced, false);
+});
+
+test('library public spaces retain source regions and explicit east/west identities', () => {
+  const interior = buildingIndoor(library);
+  assert.equal(interior.roomTerm, '空间');
+  assert.equal(floorGeometryCount(interior), 4);
+  assert.deepEqual(interior.floors.map(floor => floor.label), ['L1', 'L2', 'L3', 'L4']);
+  assert.deepEqual(interior.floors.map(floor => floor.rooms.length), [13, 7, 11, 5]);
+  assert.equal(indoorSources(interior)[0].publishedAt, null);
+  assert.equal(indoorSources(interior)[0].currentVerified, false);
+  assert.equal(indoorSources(interior)[0].documentSha256.length, 64);
+  for (const floor of interior.floors) for (const room of floor.rooms) {
+    assert.ok(room.sourceRegionId.startsWith(`${floor.label}-`));
+    assert.ok(['东区', '西区'].includes(room.zone));
+    assert.notEqual(room.kind, 'classroom');
+    assert.equal(resolveIndoorLocation(library, { room: room.label }).room?.id, room.id);
+  }
+  assert.equal(resolveIndoorLocation(library, { room: '419' }).status, 'building');
+  assert.equal(resolveIndoorLocation(library, { room: 'D104' }).status, 'building');
+  assert.equal(resolveIndoorLocation(library, { room: '和声厅' }).status, 'building');
+  assert.equal(resolveIndoorLocation(library, { floor: 'M' }).floor, undefined);
+});
+
+test('library aliases match numbered and named spaces without guessing among shared names', () => {
+  for (const [alias, code] of [['东区 Ｄ２０１','D201'],['西区201','201'],['北配楼D106','D106'],['科学报告厅','D106'],['艺术鉴赏厅','D112'],['哲学阅览室','201'],['台湾文献中心','409']]) {
+    assert.equal(resolveIndoorLocation(library, { room: alias }).room.label, code);
+  }
+  const shared = resolveIndoorLocation(library, { room: '自然科学阅览厅' });
+  assert.equal(shared.floor.level, 2);
+  assert.equal(shared.room, undefined);
+  assert.equal(resolveIndoorLocation(library, { room: '自然科学阅览室' }).floor.level, 2);
+  assert.equal(resolveIndoorLocation(library, { room: '语言学文献室' }).room.label, '309');
+  assert.equal(resolveIndoorLocation(library, { room: '历史学阅览室(中文)' }).room.label, '223');
+  assert.equal(resolveIndoorLocation(library, { room: '文学阅览室（外文）' }).room, undefined);
+  assert.equal(resolveIndoorLocation(library, { room: '研讨室' }).floor, undefined);
+  assert.equal(resolveIndoorLocation(library, { room: '研讨室', floor: 'L4' }).room.label, '402');
+  assert.equal(resolveIndoorLocation(library, { room: '研讨室', floor: 'L3' }).floor.level, 3);
+  assert.equal(resolveIndoorLocation(library, { room: '研讨室', floor: 'L3' }).room, undefined);
+  assert.equal(resolveIndoorLocation(library, { room: 'D106', floor: 'L2' }).status, 'conflict');
+  assert.equal(resolveIndoorLocation(library, { room: '未知阅览室' }).room, undefined);
+  assert.equal(resolveIndoorLocation(second, { room: '科学报告厅' }).room, undefined);
+});
+
+test('all 36 library spaces render in 3D without filling the OSM courtyards', () => {
+  for (const floor of buildingIndoor(library).floors) {
+    const rooms = sceneRooms(library, floor.level);
+    assert.deepEqual(rooms.map(room => room.id), floor.rooms.map(room => room.id));
+    assert.equal(floor.plan.georeferenced, false);
+    for (const room of rooms) {
+      assert.ok(insideFootprint(room.labelPoint, library));
+      const triangles = ShapeUtils.triangulateShape(room.polygon.map(([x,y]) => new Vector2(x,y)), []);
+      assert.ok(triangles.length > 0);
+      for (const triangle of triangles) {
+        const points = triangle.map(index => room.polygon[index]);
+        const centroid = [0,1].map(axis => points.reduce((sum, point) => sum+point[axis],0)/3);
+        assert.ok(insideFootprint(centroid, library), `${room.sourceRegionId} crosses a courtyard or outer edge`);
+      }
+    }
+  }
+});

@@ -6,18 +6,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import campus from '../../assets/maps/campus.json';
 import { center, constrainToBoundary } from './geometry.mjs';
 import { accuracyRadius, buildingsAtDeviceLocation } from './device-location.mjs';
-import { venues } from './demo.js';
+import { buildingIndoor, floorGeometryCount, sceneRooms } from './indoor';
 import { initialView } from './view.mjs';
 import { mapPalette } from './map-palette.mjs';
 import { createBuilding, profileFor, footprintShape, extrudeFootprint } from './architecture.mjs';
 import { createVegetation, createWater } from './landscape.mjs';
-import { insideFootprint } from './rings.mjs';
 import { pencilMaterial, pencilEdge } from './pencil-material.mjs';
 import { storeysInput, applyStoreysData, transitionModel, animateModel } from './storeys.mjs';
 import { createStoreysWorker } from './storeys-worker';
 
-const props = defineProps({ selected: String, floor: Number, activities: Array, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
-const emit = defineEmits(['select', 'floor', 'ready']);
+const props = defineProps({ selected: String, floor: Number, room: String, activities: Array, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
+const emit = defineEmits(['select', 'floor', 'room', 'ready']);
 const host = ref(null), failed = ref(false), loading = ref(true), labels = ref([]);
 const modelIdentity = ref(''), modelProgress = ref('0');
 const panTarget = ref(initialView.target.filter((_, i) => i !== 1).join(','));
@@ -50,15 +49,10 @@ function disposeGroup(group) {
 }
 function cacheInterior(model, building) {
   const profile = model.userData.profile, levels = model.userData.storeys;
-  if (model.userData.floorItems) return;
+  if (!model?.userData.storeys || model.userData.floorItems) return;
   const [cx, cz] = center(building.points), xs = building.points.map(p => p[0]), zs = building.points.map(p => p[1]);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
   const width = maxX - minX, length = maxZ - minZ, gap = Math.max(16, Math.max(width, length, 45) * .42);
-  const cell = Math.max(9, Math.min(width, length) / 4), cells = [];
-  for (let x = minX + cell * .7; x < maxX - cell * .4; x += cell * 1.15)
-    for (let z = minZ + cell * .7; z < maxZ - cell * .4; z += cell * 1.15)
-      if ([[-.42, -.42], [.42, -.42], [.42, .42], [-.42, .42]].every(([dx, dz]) => insideFootprint([x + cell * dx, z + cell * dz], building))) cells.push([x, z]);
-  if (!cells.length && insideFootprint([cx, cz], building)) cells.push([cx, cz]);
   const items = [];
   for (const level of levels) {
     const f = level.userData.floor, interior = new THREE.Group(); interior.visible = false; level.add(interior);
@@ -66,16 +60,14 @@ function cacheInterior(model, building) {
     const slab = new THREE.Mesh(extrudeFootprint(building, .35), pencilMaterial({ color: '#f4ecd8', transparent: true }));
     slab.position.y = .05; slab.receiveShadow = true; slab.userData = { building: building.id, floor: f };
     pencilEdge(slab, { opacity: .48 }); interior.add(slab);
-    const pitch = profile.height / levels.length, wallHeight = Math.min(2, pitch * .42);
-    cells.forEach(([x, z], i) => {
-      const room = new THREE.Mesh(new THREE.BoxGeometry(cell * .78, .16, cell * .78), pencilMaterial({ color: '#e0deca', transparent: true }));
-      room.position.set(x, .55, z); room.userData = { building: building.id, floor: f, roomIndex: i }; pencilEdge(room, { opacity: .35 }); interior.add(room);
-      [[0, -.39, cell * .78, .4], [-.39, 0, .4, cell * .78], [.39, 0, .4, cell * .78]].forEach(([dx, dz, w, d]) => {
-        const wall = new THREE.Mesh(new THREE.BoxGeometry(w, wallHeight, d), pencilMaterial({ color: '#e9debc', transparent: true }));
-        wall.position.set(x + cell * dx, .65 + wallHeight / 2, z + cell * dz); wall.userData = { building: building.id, floor: f }; interior.add(wall);
-      });
+    const rooms = sceneRooms(building, f).map(room => {
+      const mesh = new THREE.Mesh(extrudeFootprint({ points: room.polygon }, .55), pencilMaterial({ color: '#e7d9ae' }));
+      mesh.position.y = .48;
+      mesh.userData = { building: building.id, floor: f, room: room.id, label: room.label, name: room.name, term: buildingIndoor(building).roomTerm || '教室', labelPoint: room.labelPoint };
+      pencilEdge(mesh, { opacity: .65 }); interior.add(mesh);
+      return mesh;
     });
-    items.push({ level, slab, floor: f, x: maxX + 8, z: cz, events: [] });
+    items.push({ level, slab, rooms, floor: f, x: maxX + 8, z: cz, events: [] });
   }
   const roof = model.userData.parts.find(p => p.userData.role === 'roof');
   if (roof) roof.userData.lift = levels.length * gap;
@@ -107,7 +99,14 @@ function expand() {
     fly(target.clone().add(new THREE.Vector3(68, 58, 100)), target); return;
   }
   cacheInterior(focusedModel, building);
-  floorMeshes = focusedModel.userData.floorItems;
+  floorMeshes = focusedModel.userData.floorItems || [];
+  if (!floorMeshes.length) {
+    const target = new THREE.Vector3(cx, focusedModel.userData.profile.height / 2, cz);
+    const xs = building.points.map(point => point[0]), zs = building.points.map(point => point[1]);
+    const radius = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), focusedModel.userData.profile.height) / 2;
+    const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
+    fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(radius / Math.sin(fitAngle))), target); return;
+  }
   updateActivities(); highlight();
   transitionModel(focusedModel, 1, now, reducedMotion ? 0 : 1050);
   const target = new THREE.Vector3(cx, focusedModel.userData.focusHeight * .48, cz);
@@ -117,17 +116,23 @@ function expand() {
 }
 function highlight() {
   invalidate();
+  const selectedRoom = floorMeshes.find(item => item.floor === props.floor)?.rooms.find(mesh => mesh.userData.room === props.room);
   for (const item of floorMeshes) {
-    item.slab.material.color.set(item.floor === props.floor ? '#a9cfe5' : '#f4ecd8');
-    item.slab.children[0].material.color.set(item.floor === props.floor ? '#425d70' : '#383d39');
+    const selectedFloor = item.floor === props.floor && !selectedRoom;
+    item.slab.material.color.set(selectedFloor ? '#a9cfe5' : '#f4ecd8');
+    item.slab.children[0].material.color.set(selectedFloor ? '#425d70' : '#383d39');
+    for (const mesh of item.rooms) {
+      mesh.visible = item.floor === props.floor;
+      mesh.material.color.set(mesh === selectedRoom ? '#7ec9a8' : '#e7d9ae');
+      mesh.position.y = mesh === selectedRoom ? .72 : .48;
+    }
   }
 }
 function updateActivities() {
   invalidate();
   for (const item of floorMeshes) {
     item.events = props.activities.filter(a => a.building === props.selected && a.floor === item.floor);
-    for (const room of item.level.userData.interior.children) if (room.userData.roomIndex !== undefined)
-      room.material.color.set(room.userData.roomIndex < item.events.length ? '#85bbd8' : '#e0deca');
+
   }
 }
 function hit(event) {
@@ -139,12 +144,18 @@ function hit(event) {
   const intersection = raycaster.intersectObjects(objects, true).find(item => item.object.isMesh && item.object.userData.building && visible(item.object));
   if (!intersection) return;
   const data = intersection.object.userData;
-  if (data.building === props.selected && data.floor) emit('floor', data.floor);
+  if (data.building === props.selected && data.room) emit('room', data.room === props.room ? null : data.room);
+  else if (data.building === props.selected && data.floor) emit('floor', data.floor);
   else emit('select', data.building === props.selected ? null : data.building);
 }
 function coordinate(point) {
   const p = point.clone().project(camera), rect = host.value.getBoundingClientRect();
   return { x: (p.x + 1) * rect.width / 2, y: (1 - p.y) * rect.height / 2, visible: p.z > -1 && p.z < 1 && Math.abs(p.x) < .97 && Math.abs(p.y) < .95 };
+}
+function chooseLabel(label) {
+  if (label.room) emit('room', label.room === props.room ? null : label.room);
+  else if (props.selected) emit('floor', label.floor);
+  else emit('select', label.id);
 }
 function tick(now) {
   if (disposed) return;
@@ -171,10 +182,18 @@ function tick(now) {
   needsRender = false;
   renderer.render(scene, camera);
   // DOM 标签跟随 3D 相机投影，键盘也能点击；不依赖纹理字体或外网资源。
-  labels.value = props.selected ? floorMeshes.map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events[0].room}` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
+  labels.value = props.selected ? floorMeshes.map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
     const b = buildings.find(b => b.id === v.id), c = center(b.points);
     return { id: v.id, title: v.label, count: props.activities.filter(a => a.building === v.id).length, ...coordinate(new THREE.Vector3(c[0], profileFor(b).height + 7, c[1])) };
   });
+  for (const item of floorMeshes.filter(item => item.floor === props.floor)) {
+    for (const mesh of item.rooms) {
+      const data = mesh.userData;
+      if (data.room !== props.room) continue;
+      labels.value.push({ id: data.room, room: data.room, term: data.term, floor: item.floor, title: `${data.label} · 参考`, description: `${data.label}${data.name && data.name !== data.label ? ` ${data.name}` : ''} · 参考`, count: 0,
+        ...coordinate(new THREE.Vector3(data.labelPoint[0], item.level.position.y + 1.5, data.labelPoint[1])) });
+    }
+  }
   if (moved || animating) invalidate();
 }
 function zoom(scale) { if (!camera) return; tween = null; camera.position.sub(controls.target).multiplyScalar(scale).add(controls.target); invalidate(); }
@@ -282,6 +301,7 @@ watch(() => props.deviceLocation, (location, previous) => {
 });
 watch(() => props.focusInset, resizeViewport);
 watch(() => props.floor, highlight);
+watch(() => props.room, highlight);
 watch(() => props.activities, updateActivities);
 watch(() => props.nearbyBuildings, updateActivities);
 onMounted(async () => {
@@ -331,8 +351,9 @@ onMounted(async () => {
     storeysWorker = createStoreysWorker();
     for (const b of buildings) {
       const mesh = createBuilding(b); scene.add(mesh);
-      if (!mesh.userData.profile.scenic) {
-        const data = await storeysWorker.prepare(storeysInput(mesh, b, venues.find(v => v.id === b.id)?.floors || Math.min(6, profileFor(b).floors)));
+      const count = floorGeometryCount(buildingIndoor(b));
+      if (!mesh.userData.profile.scenic && count) {
+        const data = await storeysWorker.prepare(storeysInput(mesh, b, count));
         if (disposed) return;
         applyStoreysData(mesh, b, data);
       }
@@ -340,11 +361,6 @@ onMounted(async () => {
       await yieldToPage(); if (disposed) return;
     }
     storeysWorker.dispose(); storeysWorker = null;
-    // 四栋活动入口提前缓存室内，首点也无需临时创建这一批几何。
-    for (const venue of venues) {
-      cacheInterior(meshes.get(venue.id), buildings.find(b => b.id === venue.id));
-      await yieldToPage(); if (disposed) return;
-    }
     // 周边是实际轮廓的背景模型，合并绘制，避免增加数百次绘制调用。
     const contextGeometry = [];
     for (const b of campus.context.buildings) {
@@ -382,12 +398,12 @@ onBeforeUnmount(() => { disposed = true; restoreLocationBuilding(); storeysWorke
 </script>
 
 <template>
-  <div ref="host" class="campus-scene" :data-building="selected || 'overview'" :data-floor="floor" :data-pan-target="panTarget" :data-model-id="modelIdentity" :data-model-progress="modelProgress">
+  <div ref="host" class="campus-scene" :data-building="selected || 'overview'" :data-floor="floor" :data-room="room || ''" :data-pan-target="panTarget" :data-model-id="modelIdentity" :data-model-progress="modelProgress">
     <div v-if="loading" class="scene-message" role="status">正在展开燕园…</div>
     <div v-if="failed" class="scene-message" role="alert">此设备暂不能绘制 3D 地图。<br>仍可用下方建筑列表查看楼层活动。</div>
     <template v-if="!failed">
       <div v-for="label in labels" v-show="label.visible && (selected || label.count || nearbyBuildings.some(b => b.id === label.id))" :key="label.id" class="label-anchor" :style="{ left: `${label.x}px`, top: `${label.y}px` }">
-        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor]" class="scene-label sketch" :class="{ 'floor-label': selected, current: selected && label.floor === floor }" :data-pencil="selected ? (label.floor === floor ? 'blue' : undefined) : 'yellow'" :aria-label="selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? label.floor === floor : undefined" @click="selected ? emit('floor', label.floor) : emit('select', label.id)">
+        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor, room]" class="scene-label sketch" :class="{ 'floor-label': selected, current: selected && (label.room ? room === label.room : !room && label.floor === floor) }" :data-pencil="label.room ? (room === label.room ? 'mint' : undefined) : selected ? (!room && label.floor === floor ? 'blue' : undefined) : 'yellow'" :title="label.description || label.title" :aria-label="label.room ? `取消选择${label.term || '教室'} ${label.description || label.title}` : selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? (label.room ? room === label.room : !room && label.floor === floor) : undefined" @click="chooseLabel(label)">
           <span>{{ label.title }}</span><small v-if="label.count && !selected">{{ label.count }}</small>
         </button>
       </div>

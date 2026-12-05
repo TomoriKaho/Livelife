@@ -10,6 +10,7 @@ import { createBuilding, extrudeFootprint, profileFor } from '../src/pages/map/a
 import { treeLayout } from '../src/pages/map/landscape.mjs';
 import * as THREE from 'three';
 import { prepareStoreys, sliceGeometry, transitionModel, animateModel, storeysInput, buildStoreysData, applyStoreysData, storeysBuffers } from '../src/pages/map/storeys.mjs';
+import { buildingIndoor, floorGeometryCount } from '../src/pages/map/indoor.ts';
 const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
 test('多面建筑拼接反向成员并保留开放折线失败状态', () => {
   const segments = [[[0, 0], [10, 0]], [[0, 10], [10, 10]], [[10, 0], [10, 10]], [[0, 10], [0, 0]]];
@@ -99,11 +100,11 @@ test('裁切后的图书馆楼层不填庭院，顶层去重顶盖但保留原�
   assert.ok(model.userData.parts.some(p => p.userData.role === 'roof'));
 });
 
-test('全校可选建筑提前准备楼层，单层/地标保持合法模型且无需运行时重建', () => {
+test('按资料准备楼层，未知建筑与地标保持完整模型，已知楼层几何合法', () => {
   for (const b of campus.buildings) {
-    const model = createBuilding(b), count = venues.find(v => v.id === b.id)?.floors || Math.min(6, model.userData.profile.floors);
-    prepareStoreys(model, b, count);
-    if (model.userData.profile.scenic) { assert.equal(model.userData.storeys, undefined); continue; }
+    const model = createBuilding(b), count = floorGeometryCount(buildingIndoor(b));
+    if (count) prepareStoreys(model, b, count);
+    if (model.userData.profile.scenic || !count) { assert.equal(model.userData.storeys, undefined); continue; }
     assert.equal(model.userData.storeys.length, count);
     model.traverse(o => {
       if (!o.isMesh) return;

@@ -13,11 +13,13 @@ import { favoriteDetail, isInformationId } from '../api/favorites';
 import { authState } from '../api/auth';
 import AppIcon from '../components/AppIcon.vue';
 import ActivityDrawer from './map/ActivityDrawer.vue';
+import IndoorExplorer from './map/IndoorExplorer.vue';
+import { buildingIndoor, resolveIndoorLocation } from './map/indoor';
 import OsmAttribution from './map/OsmAttribution.vue';
 import mascot from '../assets/mascot.png';
 import campus from '../assets/maps/campus.json';
 import { isMapAttributionVisible } from './map/map-drawer-layout.mjs';
-import { activities, categories, filters, venues } from './map/demo.js';
+import { activities, categories, venues } from './map/demo.js';
 import { useNearbyActivities } from './map/useNearbyActivities';
 import { isWithinCampusLocationRange, normalizeHeading, orientationHeading, orientationSensorHeading, preserveHeading, toDeviceMapLocation } from './map/device-location.mjs';
 import { currentLocation, locationTrackingState, refreshCurrentLocation, restartLocationTracking } from '../platform/location-tracker';
@@ -26,7 +28,16 @@ import { profileFor } from './map/model-profiles.mjs';
 const CampusScene = defineAsyncComponent(() => import('./map/CampusScene.vue'));
 const CampusPlan = defineAsyncComponent(() => import('./map/CampusPlan.vue'));
 const route = useRoute(), focusPoint = ref(null), routedActivity = ref(null);
-const mode = ref('3d'), filter = ref('all'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
+const mode = ref('3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
+const selectedRoom = ref(null);
+watch([selected, floor], () => { selectedRoom.value = null; }, { flush: 'sync' });
+function selectFloor(value) { floor.value = value; selectedRoom.value = null; }
+function selectRoom(id) {
+  const building = campus.buildings.find(item => item.id === selected.value);
+  const target = building && buildingIndoor(building).floors.find(item => item.rooms.some(room => room.id === id));
+  if (target) floor.value = target.level;
+  selectedRoom.value = target ? id : null;
+}
 const deviceLocation = ref(null), outsideCampus = ref(false);
 const liveDetail = ref(null);
 const favoriteRouteError = ref('');
@@ -49,14 +60,12 @@ let webOrientationSensor = null;
 
 const campusActivities = activities.filter(item => item.building);
 const currentLiveActivities = computed(() => matchedActivities.value.filter(item => item.building === selected.value));
-const visibleActivities = computed(() => campusActivities.filter(item => filter.value === 'all' || item.category === filter.value));
 const currentBuilding = computed(() => {
   if (!selected.value) return null;
   const building = campus.buildings.find(b => b.id === selected.value), venue = venues.find(v => v.id === selected.value);
   const profile = building ? profileFor(building) : {};
-  return { ...building, ...venue, short: venue?.short || building?.name || '校园建筑', floors: venue?.floors || Math.min(6, profile.floors || 3), scenic: profile.scenic };
+  return { ...building, ...venue, short: venue?.short || building?.name || '校园建筑', indoor: building ? buildingIndoor(building) : null, scenic: profile.scenic };
 });
-const floorActivities = computed(() => visibleActivities.value.filter(a => a.building === selected.value && a.floor === floor.value));
 const buildingWalk = computed(() => {
   const building = nearbyBuildings.value.find(item => item.id === selected.value);
   return building ? `直线距离约 ${Math.round(building.distance)} 米` : '建筑位置见地图';
@@ -73,7 +82,6 @@ const showAllLiked = ref(false);
 const likedPreview = sessionShuffle('map-demo-liked', campusActivities).slice(0, 3);
 const likedActivities = computed(() => showAllLiked.value ? campusActivities : likedPreview);
 function showAll(section) {
-  filter.value = 'all';
   if (section === 'liked') showAllLiked.value = true;
 }
 const buildingPalette = ['pink', 'yellow', 'blue', 'mint'];
@@ -85,12 +93,10 @@ const venueCards = computed(() => nearbyBuildings.value.map((building, index) =>
   pencil: buildingPalette[index % buildingPalette.length],
 })));
 function activityIcon(type) { return categories[type]?.icon || 'star'; }
-function floorActivityIcon(type) { return categories[type]?.floorIcon || 'flag'; }
 function activityPencil(type) { return categories[type]?.pencil || 'yellow'; }
 const pencilInk = { yellow: '#ffdf32', blue: '#9ac8f2', mint: '#7ec9a8', pink: '#f4b2ab', lavender: '#c9b6f0' };
 function activityInk(type) { return pencilInk[activityPencil(type)] || pencilInk.yellow; }
 function buildingPencil(id) { return venuePencil[id] || 'yellow'; }
-function roomLabel(activity) { return /^\d/.test(activity.room) ? `${currentBuilding.value?.label || '教室'} ${activity.room}` : activity.room; }
 function startTime(time) { return time.split('–')[0]; }
 function liveTime(value) { return new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)); }
 function liveTimeRange(item) { return item.start_at ? `${liveTime(item.start_at)}${item.end_at ? `–${liveTime(item.end_at)}` : ' 开始（结束时间未知）'}` : '开始时间待定'; }
@@ -202,6 +208,10 @@ function openLiveActivity(activity) {
   favoriteRouteError.value = ''; routedActivity.value = null;
   if (!selected.value) drawerBeforeSelection = drawer.value?.getState() ?? 'middle';
   selected.value = activity.building; liveDetail.value = activity; detail.value = null;
+  const building = campus.buildings.find(item => item.id === activity.building);
+  const position = building && resolveIndoorLocation(building, activity.location_resolution);
+  floor.value = position?.floor?.level ?? 0;
+  selectedRoom.value = position?.room?.id ?? null;
   drawer.value?.setState('expanded');
 }
 function syncPage(event, which) {
@@ -218,9 +228,12 @@ function placeLine(activity) {
 }
 function openActivity(activity, { expand = true } = {}) {
   if (!activity?.building) return;
+  selectedRoom.value = null;
   if (!selected.value) drawerBeforeSelection = drawer.value?.getState() ?? 'middle';
   selected.value = activity.building;
-  floor.value = activity.floor || 1;
+  // Demonstration room numbers do not establish positions in the real indoor catalog.
+  const building = campus.buildings.find(item => item.id === activity.building);
+  floor.value = building ? buildingIndoor(building).floors[0]?.level || 1 : 1;
   detail.value = activity;
   search.value = '';
   drawer.value?.setState(expand ? 'expanded' : 'middle');
@@ -238,6 +251,7 @@ function closeDetail() {
   drawer.value?.setState(drawer.value?.getState() || 'expanded');
 }
 function select(id) {
+  selectedRoom.value = null;
   favoriteRouteGeneration++;
   favoriteRouteLoading.value = false; favoriteRouteError.value = '';
   focusPoint.value = null; routedActivity.value = null; detail.value = null; liveDetail.value = null;
@@ -250,7 +264,8 @@ function select(id) {
     drawerBeforeSelection = null;
   }
   selected.value = id; search.value = '';
-  floor.value = visibleActivities.value.find(a => a.building === id)?.floor || 1;
+  const building = campus.buildings.find(item => item.id === id);
+  floor.value = building ? buildingIndoor(building).floors[0]?.level || 1 : 1;
 }
 function syncDeviceLocation(location) {
   if (!location) { deviceLocation.value = null; outsideCampus.value = false; return; }
@@ -335,11 +350,10 @@ async function applyActivityRoute() {
   }
   const item = activities.find(activity => activity.id === id);
   if (!item) return;
-  filter.value = 'all'; mode.value = '3d';
+  mode.value = '3d';
   await nextTick();
   if (item.building) openActivity(item, { expand: false });
   else select(null);
-  floor.value = item.floor || 1;
   focusPoint.value = item.mapPosition || null;
   routedActivity.value = item;
 }
@@ -352,17 +366,20 @@ watch(currentLocation, syncDeviceLocation, { immediate: true });
 watch(scene, value => { if (value && !centeredOnDevice) void centerOnDeviceLocation(); });
 // A changed query must not leave an old event detail visible.
 watch(matchedActivities, records => { if (liveDetail.value && routedActivity.value?.id !== liveDetail.value.id) liveDetail.value = records.find(item => item.id === liveDetail.value.id) || null; });
-const mapActivities = computed(() => matchedActivities.value.map(item => ({ ...item, floor: null })));
+const mapActivities = computed(() => matchedActivities.value.map(item => {
+  const building = campus.buildings.find(candidate => candidate.id === item.building);
+  return { ...item, floor: building ? resolveIndoorLocation(building, item.location_resolution).floor?.level ?? null : null };
+}));
 </script>
 
 <template>
   <section id="page-title" class="map-page" aria-label="燕园活动探索" tabindex="-1">
     <div class="map-rule" aria-hidden="true"></div>
     <div class="map-stage" :class="{ 'building-focus': selected, 'plan-mode': mode === '2d' }" :style="{ '--drawer-occlusion': `${drawerOcclusion}px` }">
-        <CampusScene v-if="mode === '3d'" ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :activities="mapActivities" @select="select" @floor="floor = $event" />
+        <CampusScene v-if="mode === '3d'" ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
         <CampusPlan v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
         <span v-if="mode === '3d'" class="campus-caption">北京大学 · 燕园</span><p v-if="locationHint" class="location-note" role="status">{{ locationHint }}</p>
-        <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方有已查询活动和楼层演示' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看演示 · 拖动查看另一侧' : '点建筑，查看已查询活动和楼层演示' }}</div>
+        <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
       <OsmAttribution v-if="mapAttributionVisible" class="map-attribution" />
       <div class="map-overlay">
       <div class="map-search-wrap">
@@ -371,10 +388,6 @@ const mapActivities = computed(() => matchedActivities.value.map(item => ({ ...i
           <button v-for="building in results" :key="building.id" @click="select(building.id)"><AppIcon name="map" /><span>{{ building.name }}</span><span>↗</span></button>
           <p v-if="!results.length">没有找到，试试建筑名称或已查询活动标题。</p>
         </div>
-      </div>
-      <div v-if="selected && !liveDetail" class="filter-row" aria-label="楼层演示分类">
-        <button v-for="item in filters" :key="`${item.id}-${filter === item.id}`" v-sketch class="filter-chip sketch sketch-cast" :class="filter === item.id ? 'pencil-fill' : 'sketch-white'" :data-pencil="filter === item.id ? item.pencil : undefined" :data-cast="item.pencil" :aria-pressed="filter === item.id" @click="filter = item.id">{{ item.label }}</button>
-        <span class="demo-stamp">楼层内容为演示</span>
       </div>
       </div>
       <div class="map-rail">
@@ -405,7 +418,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => ({ ...i
           <FavoriteButton :id="liveDetail.id" :platform="liveDetail.platform" />
           <p class="intro-fact"><AppIcon name="clock" /><strong>{{ liveTimeRange(liveDetail) }}</strong></p>
           <p class="intro-fact"><AppIcon name="pin" /><strong>{{ liveDetail.location }}</strong></p>
-          <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `教室 ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
+          <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `${currentBuilding ? buildingIndoor(currentBuilding).roomTerm || '教室' : '空间'} ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
           <a v-if="liveDetail.source_url" class="intro-more live-source" :href="liveDetail.source_url" target="_blank" rel="noopener noreferrer">查看原文 <AppIcon name="chevron" /></a>
           <p v-else class="live-source-note">此信息没有公开原文链接；来源平台：{{ liveDetail.platform }}。</p>
         </section>
@@ -455,22 +468,8 @@ const mapActivities = computed(() => matchedActivities.value.map(item => ({ ...i
           <p v-else-if="!currentLiveActivities.length" class="live-status">暂无可确认属于这栋建筑的活动。</p>
         </section>
         <p v-if="currentBuilding.scenic" class="landmark-note">未名湖东南的十三重密檐塔。{{ mode === '2d' ? '俯视图展示塔顶与湖岸位置，切换 3D 可环绕查看塔身。' : '保留完整外观，拖动地图可环绕查看塔身与湖岸。' }}<small>外观为实景特征的简化建模 · 此地标暂无示例楼层活动</small></p>
-        <template v-else>
-          <p class="demo-note">以下楼层与教室仅供界面演示，不代表真实安排。</p>
-          <div v-sketch class="floor-switch sketch sketch-white" role="tablist" aria-label="选择建筑楼层">
-            <button v-for="number in currentBuilding.floors" :key="`${number}-${floor === number}`" v-sketch class="floor-tab" :class="floor === number ? 'sketch pencil-fill sketch-fill-only' : ''" :data-pencil="floor === number ? 'blue' : undefined" type="button" role="tab" :aria-selected="floor === number" @click="floor = number">{{ number }}F</button>
-          </div>
-          <div class="floor-head">
-            <div class="block-title"><h2>{{ floor }}F 活动</h2><AppIcon class="title-spark" name="spark" /></div>
-            <span class="floor-count">示例 {{ floorActivities.length }} 场</span>
-          </div>
-          <button v-for="activity in floorActivities" :key="activity.id" v-sketch class="floor-activity sketch sketch-white sketch-cast" :data-cast="activityPencil(activity.category)" type="button" @click="openActivity(activity)">
-            <span v-sketch class="activity-mark sketch pencil-fill sketch-cast" :data-pencil="activityPencil(activity.category)" :data-cast="activityPencil(activity.category)"><AppIcon :name="floorActivityIcon(activity.category)" /></span>
-            <span class="activity-body"><span class="activity-kind">{{ activity.label }}</span><strong>{{ activity.title }}</strong><span class="activity-meta"><span><AppIcon name="clock" />{{ activity.time }}</span><span><AppIcon name="pin" />{{ roomLabel(activity) }}</span></span></span>
-            <AppIcon class="card-forward" name="chevron" />
-          </button>
-          <p v-if="!floorActivities.length" class="floor-empty">这一层先留一点空白，等新的校园故事。<br>可切换楼层或活动分类继续探索。</p>
-        </template>
+        <IndoorExplorer v-if="!currentBuilding.scenic" :building="currentBuilding" :floor="floor" :selected-room="selectedRoom" :activities="matchedActivities"
+          @floor="selectFloor" @update:selected-room="selectRoom" @activity="openLiveActivity" />
       </template>
       <template v-else>
         <section class="nearby-block">
