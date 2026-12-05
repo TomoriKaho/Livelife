@@ -29,6 +29,15 @@ const CampusScene = defineAsyncComponent(() => import('./map/CampusScene.vue'));
 const CampusPlan = defineAsyncComponent(() => import('./map/CampusPlan.vue'));
 const route = useRoute(), focusPoint = ref(null), routedActivity = ref(null);
 const mode = ref('3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
+const selectedRoom = ref(null);
+watch([selected, floor], () => { selectedRoom.value = null; }, { flush: 'sync' });
+function selectFloor(value) { floor.value = value; selectedRoom.value = null; }
+function selectRoom(id) {
+  const building = campus.buildings.find(item => item.id === selected.value);
+  const target = building && buildingIndoor(building).floors.find(item => item.rooms.some(room => room.id === id));
+  if (target) floor.value = target.level;
+  selectedRoom.value = target ? id : null;
+}
 const deviceLocation = ref(null), outsideCampus = ref(false);
 const liveDetail = ref(null);
 const favoriteRouteError = ref('');
@@ -200,7 +209,9 @@ function openLiveActivity(activity) {
   if (!selected.value) drawerBeforeSelection = drawer.value?.getState() ?? 'middle';
   selected.value = activity.building; liveDetail.value = activity; detail.value = null;
   const building = campus.buildings.find(item => item.id === activity.building);
-  floor.value = building ? resolveIndoorLocation(building, activity.location_resolution).floor?.level ?? 0 : 0;
+  const position = building && resolveIndoorLocation(building, activity.location_resolution);
+  floor.value = position?.floor?.level ?? 0;
+  selectedRoom.value = position?.room?.id ?? null;
   drawer.value?.setState('expanded');
 }
 function syncPage(event, which) {
@@ -217,6 +228,7 @@ function placeLine(activity) {
 }
 function openActivity(activity, { expand = true } = {}) {
   if (!activity?.building) return;
+  selectedRoom.value = null;
   if (!selected.value) drawerBeforeSelection = drawer.value?.getState() ?? 'middle';
   selected.value = activity.building;
   // Demonstration room numbers do not establish positions in the real indoor catalog.
@@ -239,6 +251,7 @@ function closeDetail() {
   drawer.value?.setState(drawer.value?.getState() || 'expanded');
 }
 function select(id) {
+  selectedRoom.value = null;
   favoriteRouteGeneration++;
   favoriteRouteLoading.value = false; favoriteRouteError.value = '';
   focusPoint.value = null; routedActivity.value = null; detail.value = null; liveDetail.value = null;
@@ -363,7 +376,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
   <section id="page-title" class="map-page" aria-label="燕园活动探索" tabindex="-1">
     <div class="map-rule" aria-hidden="true"></div>
     <div class="map-stage" :class="{ 'building-focus': selected, 'plan-mode': mode === '2d' }" :style="{ '--drawer-occlusion': `${drawerOcclusion}px` }">
-        <CampusScene v-if="mode === '3d'" ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :activities="mapActivities" @select="select" @floor="floor = $event" />
+        <CampusScene v-if="mode === '3d'" ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
         <CampusPlan v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
         <span v-if="mode === '3d'" class="campus-caption">北京大学 · 燕园</span><p v-if="locationHint" class="location-note" role="status">{{ locationHint }}</p>
         <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
@@ -455,8 +468,8 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           <p v-else-if="!currentLiveActivities.length" class="live-status">暂无可确认属于这栋建筑的活动。</p>
         </section>
         <p v-if="currentBuilding.scenic" class="landmark-note">未名湖东南的十三重密檐塔。{{ mode === '2d' ? '俯视图展示塔顶与湖岸位置，切换 3D 可环绕查看塔身。' : '保留完整外观，拖动地图可环绕查看塔身与湖岸。' }}<small>外观为实景特征的简化建模 · 此地标暂无示例楼层活动</small></p>
-        <IndoorExplorer v-if="!currentBuilding.scenic" :building="currentBuilding" :floor="floor" :activities="matchedActivities"
-          @floor="floor = $event" @activity="openLiveActivity" />
+        <IndoorExplorer v-if="!currentBuilding.scenic" :building="currentBuilding" :floor="floor" :selected-room="selectedRoom" :activities="matchedActivities"
+          @floor="selectFloor" @update:selected-room="selectRoom" @activity="openLiveActivity" />
       </template>
       <template v-else>
         <section class="nearby-block">

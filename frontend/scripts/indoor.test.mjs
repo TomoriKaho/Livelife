@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount } from '../src/pages/map/indoor.ts';
+import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount, sceneRooms } from '../src/pages/map/indoor.ts';
+import { insideFootprint } from '../src/pages/map/rings.mjs';
 
 const catalog = JSON.parse(await readFile(new URL('../src/assets/maps/indoor.json', import.meta.url), 'utf8'));
 const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
@@ -73,4 +74,18 @@ test('partial floor catalogs do not pretend to establish contiguous 3D levels', 
   assert.equal(floorGeometryCount({ ...building, floorsComplete: false, floors: [building.floors[0]] }), 0);
   assert.equal(floorGeometryCount({ ...building, floors: [building.floors[2]] }), 0);
   assert.equal(floorGeometryCount({ ...building, floors: [building.floors[0], building.floors[2]] }), 0);
+});
+
+test('illustrative 3D rooms retain source identities and stay within the building', () => {
+  const rooms = sceneRooms(second, 1);
+  assert.deepEqual(rooms.map(room => room.id), buildingIndoor(second).floors[0].rooms.map(room => room.id));
+  assert.equal(rooms.length, 6);
+  for (const room of rooms) {
+    assert.ok(room.polygon.every(point => insideFootprint(point, second)));
+    assert.ok(insideFootprint(room.labelPoint, second));
+  }
+  assert.deepEqual(sceneRooms(second, 2), []);
+  assert.deepEqual(sceneRooms({ ...second, id: 'unregistered' }, 1), []);
+  assert.deepEqual(sceneRooms({ ...second, points: [[0,0],[1,0],[1,1],[0,1],[0,0]] }, 1), []);
+  assert.equal(buildingIndoor(second).floors[0].plan.georeferenced, false);
 });

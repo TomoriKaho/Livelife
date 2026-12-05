@@ -1,23 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { buildingIndoor, indoorSources, resolveIndoorLocation } from './indoor';
 
 interface Activity { id: string; title: string | null; building: string | null; location: string;
   location_resolution?: { room?: string | null; floor?: string | null } | null }
-const props = defineProps<{ building: { id: string; levels?: number | null }; floor: number; activities: Activity[] }>();
-const emit = defineEmits<{ floor: [number]; activity: [Activity] }>();
+const props = defineProps<{ building: { id: string; levels?: number | null }; floor: number; activities: Activity[]; selectedRoom?: string | null }>();
+const emit = defineEmits<{ floor: [number]; activity: [Activity]; 'update:selectedRoom': [string | null] }>();
 const interior = computed(() => buildingIndoor(props.building));
 const activeFloor = computed(() => interior.value.floors.find(item => item.level === props.floor));
 const sources = computed(() => indoorSources(interior.value));
-const selectedRoom = ref<string | null>(null);
-watch([() => props.building.id, () => props.floor], () => { selectedRoom.value = null; });
+const selectedRoom = computed(() => activeFloor.value?.rooms.some(room => room.id === props.selectedRoom) ? props.selectedRoom : null);
 const scoped = computed(() => props.activities.filter(activity => activity.building === props.building.id)
   .map(activity => ({ activity, position: resolveIndoorLocation(props.building, activity.location_resolution) })));
 const floorActivities = computed(() => scoped.value.filter(({ position }) => position.floor?.id === activeFloor.value?.id && position.floor
   && (!selectedRoom.value || position.room?.id === selectedRoom.value)));
 const unplaced = computed(() => scoped.value.filter(({ position }) => !position.floor));
 function roomCount(id: string) { return scoped.value.filter(({ position }) => position.room?.id === id).length; }
-function toggleRoom(id: string) { selectedRoom.value = selectedRoom.value === id ? null : id; }
+function toggleRoom(id: string) { emit('update:selectedRoom', selectedRoom.value === id ? null : id); }
 </script>
 
 <template>
@@ -46,7 +45,7 @@ function toggleRoom(id: string) { selectedRoom.value = selectedRoom.value === id
         <p class="plan-note">仅录入已核对的黄色教室区块；空白不代表走廊、空房或可通行区域。未核验现状，不用于室内导航。</p>
       </template>
       <p v-else class="plan-note">本层暂无已核对的房间平面，教室名称可在活动地点中查看。</p>
-      <button v-if="selectedRoom" class="reset-room" type="button" @click="selectedRoom = null">显示本层全部活动</button>
+      <button v-if="selectedRoom" class="reset-room" type="button" @click="emit('update:selectedRoom', null)">显示本层全部活动</button>
       <button v-for="{ activity } in floorActivities" :key="activity.id" class="indoor-activity" type="button" @click="emit('activity', activity)"><strong>{{ activity.title || '未命名活动' }}</strong><span>{{ activity.location }}</span></button>
       <p v-if="!floorActivities.length" class="plan-note">当前查询中暂无可确认属于{{ selectedRoom ? '该教室' : '本层' }}的活动。此结果不代表教室空闲。</p>
     </template>

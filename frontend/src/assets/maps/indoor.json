@@ -490,6 +490,17 @@
             "coordinateSystem": "source-diagram",
             "precision": "diagram-approximate",
             "georeferenced": false
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.078125,
+              0.1353125,
+              201.375,
+              -0.075,
+              0.1299,
+              360.5
+            ]
           }
         },
         {

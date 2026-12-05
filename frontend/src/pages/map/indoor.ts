@@ -1,4 +1,5 @@
 import catalog from '../../assets/maps/indoor.json' with { type: 'json' };
+import { insideFootprint } from './rings.mjs';
 
 export interface IndoorRoom {
   id: string; label: string; aliases: string[]; kind: string;
@@ -8,6 +9,7 @@ export interface IndoorFloor {
   id: string; level: number; label: string; detail: string; sourceIds: string[];
   rooms: IndoorRoom[];
   plan?: { viewBox: number[]; coordinateSystem: string; precision: string; georeferenced: boolean };
+  sceneProjection?: { kind: string; matrix: number[] };
 }
 export interface IndoorBuilding {
   buildingId: string; detail: string; coverage: string; note: string;
@@ -67,4 +69,17 @@ export function indoorSources(interior: IndoorBuilding) {
 // Its registered floors still work in the independent indoor panel.
 export function floorGeometryCount(interior: IndoorBuilding) {
   return interior.floorsComplete && interior.floors.every((floor, index) => floor.level === index + 1) ? interior.floors.length : 0;
+}
+
+export function sceneRooms(building: Building & { points: number[][]; holes?: number[][][] }, level: number) {
+  const floor = buildingIndoor(building).floors.find(item => item.level === level);
+  const projection = floor?.sceneProjection;
+  if (!floor || projection?.kind !== 'illustrative' || projection.matrix.length !== 6 || !projection.matrix.every(Number.isFinite)) return [];
+  const [a, b, c, d, e, f] = projection.matrix as [number, number, number, number, number, number];
+  const project = ([x, y]: number[]) => [a * x! + b * y! + c, d * x! + e * y! + f];
+  return floor.rooms.flatMap(room => {
+    const polygon = room.polygon.map(project), labelPoint = project(room.labelPoint);
+    // No automatic bounding-box fit for new buildings or rooms outside this mapping.
+    return polygon.every(point => insideFootprint(point, building)) ? [{ ...room, polygon, labelPoint }] : [];
+  });
 }
