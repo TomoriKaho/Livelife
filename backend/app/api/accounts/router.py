@@ -189,14 +189,39 @@ def change_password(
 ) -> Response:
     """修改密码：校验当前密码后更新，并撤销该账号的其他有效会话。"""
 
+    # Authentication dependencies may have read an older password/session before
+    # waiting for another change. Refresh under the account lock, then recheck.
+    user = session.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    current_hash = token_digest(credentials.credentials) if credentials is not None else None
+    current_session = (
+        session.scalar(
+            select(UserSession.id)
+            .where(
+                UserSession.user_id == user.id,
+                UserSession.token_hash == current_hash,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > utcnow(),
+            )
+            .with_for_update()
+        )
+        if user is not None and current_hash is not None
+        else None
+    )
+    if current_session is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Session is invalid or expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if not user.password_hash.startswith("scrypt$") or not verify_password(
         payload.current_password, user.password_hash
     ):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    # Lock the account so concurrent changes cannot interleave session revocation.
-    if session.scalar(select(User.id).where(User.id == user.id).with_for_update()) is None:
-        raise HTTPException(status_code=401, detail="Session is invalid or expired")
-    current_hash = token_digest(credentials.credentials) if credentials is not None else None
     user.password_hash = password_hash(payload.new_password)
     session.execute(
         update(UserSession)

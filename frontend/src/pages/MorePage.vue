@@ -46,6 +46,7 @@ const notice = ref('');
 let noticeTimer;
 const deleteOpen = ref(false), deletePassword = ref(''), deleteError = ref(''), deleting = ref(false);
 const passwordOpen = ref(false), currentPassword = ref(''), newPassword = ref(''), confirmPassword = ref(''), passwordError = ref(''), changingPassword = ref(false);
+let passwordGeneration = 0;
 const favoritesSummary = computed(() => {
   void authState.revision;
   if (!readAccessToken()) return '登录后查看自己的收藏';
@@ -138,26 +139,35 @@ async function signOut() {
   router.push('/onboarding');
 }
 function resetPasswordForm() {
+  passwordGeneration++; changingPassword.value = false;
   passwordOpen.value = false; currentPassword.value = ''; newPassword.value = ''; confirmPassword.value = ''; passwordError.value = '';
 }
+watch(() => authState.revision, resetPasswordForm, { flush: 'sync' });
+onBeforeUnmount(resetPasswordForm);
 function openPassword() { resetPasswordForm(); passwordOpen.value = true; }
 function cancelPassword() { resetPasswordForm(); }
 async function submitPassword() {
   if (changingPassword.value) return;
+  const token = readAccessToken(), revision = authState.revision;
+  if (!token || !authState.user) { resetPasswordForm(); return; }
   passwordError.value = '';
   if (!currentPassword.value) { passwordError.value = '请输入当前密码。'; return; }
   if (newPassword.value.length < 10 || newPassword.value.length > 128) { passwordError.value = '新密码需为 10–128 位。'; return; }
   if (newPassword.value !== confirmPassword.value) { passwordError.value = '两次输入的新密码不一致。'; return; }
   if (newPassword.value === currentPassword.value) { passwordError.value = '新密码不能与当前密码相同。'; return; }
   changingPassword.value = true;
+  const generation = ++passwordGeneration;
+  const isCurrent = () => mounted && generation === passwordGeneration
+    && revision === authState.revision && token === readAccessToken();
   try {
     await changePassword(currentPassword.value, newPassword.value);
+    if (!isCurrent()) return;
     resetPasswordForm();
     notify('密码已修改，其他设备上的登录已撤销');
   } catch (error) {
-    passwordError.value = error instanceof Error ? error.message : '修改失败，请稍后重试。';
+    if (isCurrent()) passwordError.value = error instanceof Error ? error.message : '修改失败，请稍后重试。';
   } finally {
-    changingPassword.value = false;
+    if (isCurrent()) changingPassword.value = false;
   }
 }
 function openDelete() { deletePassword.value = ''; deleteError.value = ''; deleteOpen.value = true; }
