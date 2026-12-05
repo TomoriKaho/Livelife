@@ -376,6 +376,7 @@ def test_information_service_has_only_registered_business_adapters():
         "/test/hello",
         "/content/articles",
         "/content/activities",
+        "/content/calendar",
         "/content/activities/{identity}",
         "/health/live",
         "/health/ready",

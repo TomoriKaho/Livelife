@@ -80,6 +80,13 @@ class InformationRecord(Base):
     place: Mapped[MapPlaceRecord | None] = relationship(lazy="joined")
     location_resolution: Mapped[dict | None] = mapped_column(JSON)
     activity_date: Mapped[date | None] = mapped_column(Date)
+    activity_end_date: Mapped[date | None] = mapped_column(Date)
+    activity_all_day: Mapped[bool] = mapped_column(default=False, server_default="false")
+    activity_status: Mapped[str] = mapped_column(
+        String(24), default="scheduled", server_default="scheduled"
+    )
+    activity_revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    activity_changed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     activity_start_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     activity_end_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     registration_deadline_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

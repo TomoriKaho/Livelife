@@ -22,6 +22,11 @@ def main():
     for name in ("run", "retry", "show"):
         commands.add_parser(name).add_argument("job_id", type=UUID)
     commands.add_parser("list")
+    correction = commands.add_parser("correct")
+    correction.add_argument("job_id", type=UUID)
+    correction.add_argument("file", type=Path)
+    correction.add_argument("--reviewed-by", required=True)
+    correction.add_argument("--reason", required=True)
     args = parser.parse_args()
     database = Database.from_environment()
     try:
@@ -38,6 +43,15 @@ def main():
             # Validate the whole file before creating tasks.
             sources = [InformationInput.model_validate(row) for row in rows]
             result = [{"job_id": str(processor.submit(source))} for source in sources]
+        elif args.command == "correct":
+            if args.file.stat().st_size > 1_000_000:
+                parser.error("correction exceeds 1 MB")
+            result = processor.correct(
+                args.job_id,
+                json.loads(args.file.read_text(encoding="utf-8-sig")),
+                reviewed_by=args.reviewed_by,
+                reason=args.reason,
+            )
         elif args.command == "list":
             result = processor.list_jobs(version=processor.model.version)
         elif args.command == "show":
@@ -51,7 +65,7 @@ def main():
         print(json.dumps(result, ensure_ascii=True, default=str, indent=2))
         if args.command in {"run", "retry"} and result["status"] != "published":
             raise SystemExit(1)
-    except (ProcessingError, SQLAlchemyError):
+    except (ProcessingError, SQLAlchemyError, ValueError, OSError):
         parser.exit(
             1, "Split workflow could not finish; inspect task state/configuration and retry\n"
         )

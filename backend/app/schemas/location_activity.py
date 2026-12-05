@@ -46,6 +46,8 @@ class MapActivityQuery(BaseModel):
 class MapActivity(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     id: UUID
+    activity_status: str = "scheduled"
+    activity_revision: int = 0
     title: str | None
     summary: str
     platform: str

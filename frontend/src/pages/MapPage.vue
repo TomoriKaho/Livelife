@@ -11,6 +11,7 @@ import { activityDetailRoute } from '../data/favorites.js';
 import FavoriteButton from '../components/FavoriteButton.vue';
 import { favoriteDetail, isInformationId } from '../api/favorites';
 import { authState } from '../api/auth';
+import { activityLabels } from '../api/activities';
 import AppIcon from '../components/AppIcon.vue';
 import ActivityDrawer from './map/ActivityDrawer.vue';
 import OsmAttribution from './map/OsmAttribution.vue';
@@ -405,7 +406,9 @@ const mapActivities = computed(() => matchedActivities.value.map(item => ({ ...i
           <FavoriteButton :id="liveDetail.id" :platform="liveDetail.platform" />
           <p class="intro-fact"><AppIcon name="clock" /><strong>{{ liveTimeRange(liveDetail) }}</strong></p>
           <p class="intro-fact"><AppIcon name="pin" /><strong>{{ liveDetail.location }}</strong></p>
+          <p v-if="activityLabels[liveDetail.activity_status]" role="status">{{ activityLabels[liveDetail.activity_status] }}</p>
           <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `教室 ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
+          <RouterLink class="intro-more" :to="{ path: '/detail', query: { id: liveDetail.id } }">查看活动详情与变更</RouterLink>
           <a v-if="liveDetail.source_url" class="intro-more live-source" :href="liveDetail.source_url" target="_blank" rel="noopener noreferrer">查看原文 <AppIcon name="chevron" /></a>
           <p v-else class="live-source-note">此信息没有公开原文链接；来源平台：{{ liveDetail.platform }}。</p>
         </section>

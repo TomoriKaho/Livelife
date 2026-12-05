@@ -33,6 +33,7 @@ class RetrievedInformation:
     registration_deadline_at: object | None
     content: str
     score: float
+    activity_status: str = "scheduled"
 
     def citation(self, rank: int) -> dict:
         body = self.content.strip()
@@ -281,6 +282,7 @@ def search_information(
             registration_deadline_at=row.registration_deadline_at,
             content=_evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
             score=score,
+            activity_status=row.activity_status,
         )
         for row, body, score, _ in ordered[:limit]
     )

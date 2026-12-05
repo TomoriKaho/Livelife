@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db.models import ProcessingGate, ProcessingJob, SourceArticle
 from app.schemas.information import InformationInput
+from app.services.content.changes import apply_changes, candidates
 from app.services.content.processing.service import ProcessingError, Processor, digest, snapshot
 from app.services.content.splitting.contract import EvidenceError, SplitSelection, validate_split
 from app.services.content.splitting.model import SplitModel
@@ -17,6 +18,67 @@ from app.services.content.splitting.storage import apply, context, normalize_sou
 class SplitProcessor(Processor):
     def __init__(self, sessions, model=None):
         super().__init__(sessions, model or SplitModel())
+
+    def correct(self, job_id, changes, *, reviewed_by, reason):
+        """Explicit local maintenance; reuse source evidence, never approve automatically."""
+        from app.services.content.changes import ChangeSelection
+
+        if (
+            not reviewed_by.strip()
+            or not reason.strip()
+            or len(reviewed_by) > 200
+            or len(reason) > 1000
+        ):
+            raise ProcessingError("correction_actor_and_reason_required")
+        selected = [ChangeSelection.model_validate(value) for value in changes]
+        if not 1 <= len(selected) <= 30:
+            raise ProcessingError("correction_requires_1_to_30_changes")
+        with self.sessions.begin() as session:
+            now = datetime.now(UTC)
+            acquired = session.execute(
+                update(ProcessingGate)
+                .where(
+                    ProcessingGate.id == 1,
+                    ProcessingGate.lease_until <= now,
+                )
+                .values(owner=uuid4(), lease_until=now)
+            )
+            if acquired.rowcount != 1:
+                raise ProcessingError("processor_busy")
+            original = session.get(ProcessingJob, UUID(str(job_id)))
+            if original is None:
+                raise ProcessingError("job_not_found")
+            source = InformationInput.model_validate(original.source)
+            source = source.model_copy(
+                update={"raw_payload": {"change_context": candidates(session, source)}}
+            )
+            key = digest(["manual-change-v1", str(job_id), changes, reviewed_by, reason])
+            prior = session.scalar(select(ProcessingJob).where(ProcessingJob.key == key))
+            if prior:
+                return snapshot(prior)
+            job = ProcessingJob(
+                id=uuid4(),
+                key=key,
+                content_hash=digest(source.model_dump(mode="json")),
+                model="human",
+                version="manual-change-v1",
+                status="published",
+                source=source.model_dump(mode="json"),
+                attempts=0,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(job)
+            apply_changes(
+                session, job, source, selected, actor=reviewed_by, reason=reason, manual=True
+            )
+            job.result = {"changes": changes}
+            job.review = {
+                "decision_by": reviewed_by,
+                "reason": reason,
+                "source_job_id": str(job_id),
+            }
+            return snapshot(job)
 
     def submit(self, source):
         source = normalize_source(InformationInput.model_validate(source))
@@ -35,7 +97,10 @@ class SplitProcessor(Processor):
                     return previous.id
             baseline = context(session, source)
             data = source.model_dump(mode="json")
-            data["raw_payload"] = {"split_context": baseline}
+            data["raw_payload"] = {
+                "split_context": baseline,
+                "change_context": candidates(session, source),
+            }
             stable = {k: v for k, v in data.items() if k != "fetched_at"}
             content_hash = digest(stable)
             key = digest([content_hash, self.model.identity, self.model.version])
@@ -112,6 +177,12 @@ class SplitProcessor(Processor):
                     SplitSelection.model_validate(job.result["selection"]), source
                 )
                 job.review = apply(session, job, source, verified)
+                apply_changes(
+                    session,
+                    job,
+                    source,
+                    SplitSelection.model_validate(verified["selection"]).changes,
+                )
                 job.status, job.updated_at = "published", now
                 result = snapshot(job)
         except (EvidenceError, SQLAlchemyError) as error:

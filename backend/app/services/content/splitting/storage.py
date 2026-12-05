@@ -30,6 +30,8 @@ def normalize_source(source):
             "source_id": source_id,
             **{field: None for field in (*FIELDS, "place_id")},
             "raw_payload": {},
+            "activity_end_date": None,
+            "activity_all_day": False,
         }
     )
 
@@ -140,7 +142,7 @@ def project(session, record_id, source, *, kind, available=True):
     if row is None:
         row = InformationRecord(id=record_id, first_fetched_at=source.fetched_at, **values)
         session.add(row)
-    else:
+    elif row.activity_revision == 0:
         for key, value in values.items():
             setattr(row, key, value)
     return row
@@ -251,7 +253,10 @@ def apply(session, job, source, result):
                 updated_at=datetime.now(UTC),
             )
             session.add(row)
-        else:
+        elif (
+            not (projection := session.get(InformationRecord, record_id))
+            or projection.activity_revision == 0
+        ):
             row.facts, row.available, row.updated_at = facts, True, datetime.now(UTC)
         proof = {key: value for key, value in chosen.items() if key != "body_quote"}
         offset = source.content.find(chosen["body_quote"])

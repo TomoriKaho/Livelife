@@ -68,6 +68,8 @@ class InformationFields(BaseModel):
     activity_location: ShortText | None = None
     place_id: PlaceId | None = None
     activity_date: date | None = None
+    activity_end_date: date | None = None
+    activity_all_day: bool = False
     activity_start_at: AwareDatetime | None = None
     activity_end_at: AwareDatetime | None = None
     registration_deadline_at: AwareDatetime | None = None
@@ -93,6 +95,14 @@ class InformationFields(BaseModel):
 
     @model_validator(mode="after")
     def check_activity_interval(self) -> Self:
+        if self.activity_end_date and (
+            not self.activity_date or self.activity_end_date < self.activity_date
+        ):
+            raise ValueError("activity_end_date requires an ordered activity_date")
+        if self.activity_all_day and (
+            not self.activity_date or self.activity_start_at or self.activity_end_at
+        ):
+            raise ValueError("all-day activities require dates without clock times")
         if (
             self.activity_start_at is not None
             and self.activity_end_at is not None
@@ -110,6 +120,11 @@ class Information(InformationFields):
     model_config = ConfigDict(extra="forbid", frozen=True, from_attributes=True)
 
     id: UUID
+    activity_status: Literal["scheduled", "cancelled", "postponed", "rescheduled", "relocated"] = (
+        "scheduled"
+    )
+    activity_revision: int = 0
+    activity_changed_at: AwareDatetime | None = None
     place: MapPlace | None = None
     location_resolution: LocationResolution | None = None
     first_fetched_at: AwareDatetime

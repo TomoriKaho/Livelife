@@ -77,7 +77,13 @@ def constraints(
         # to arbitrary old notices. Room/date constraints still apply below.
         clauses.append(I.id.in_(reference_ids))
     if any(word in time_text for word in ("现在", "此刻", "正在")):
-        clauses.append(and_(I.activity_start_at <= now, I.activity_end_at > now))
+        clauses.append(
+            and_(
+                I.activity_status.not_in(["cancelled", "postponed"]),
+                I.activity_start_at <= now,
+                I.activity_end_at > now,
+            )
+        )
     elif invalid_day:
         clauses.append(I.id.is_(None))
     elif day is not None:

@@ -55,7 +55,8 @@ class InformationRepository:
                 if key not in {"id", "platform", "source_id", "first_fetched_at"}
             },
             # Replays and late arrivals cannot overwrite a newer snapshot.
-            where=InformationRecord.fetched_at < statement.excluded.fetched_at,
+            where=(InformationRecord.fetched_at < statement.excluded.fetched_at)
+            & (InformationRecord.activity_revision == 0),
         )
         self.session.execute(statement)
 
@@ -81,6 +82,9 @@ class InformationRepository:
                 )
             )
         if query.events_only:
+            statement = statement.where(
+                InformationRecord.activity_status.not_in(["cancelled", "postponed"])
+            )
             statement = statement.where(
                 InformationRecord.activity_start_at.is_not(None),
                 InformationRecord.place_id.is_not(None),
