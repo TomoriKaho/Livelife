@@ -5,6 +5,7 @@ import type { CurrentLocation } from '../platform/location';
 
 interface Place { id: string; name: string; building_id: string | null; latitude: number; longitude: number }
 export interface CalendarActivity {
+  activity_status?: string; activity_revision?: number;
   id: string; title: string | null; summary: string; platform: string; source_name: string | null;
   source_url: string | null; location: string; start_at: string; end_at: string | null;
   place: Place; location_resolution: { room: string | null; floor: string | null } | null;
@@ -33,10 +34,6 @@ export async function fetchMapActivities(location: CurrentLocation, radius: numb
   const result = await fetchActivityPages(params, signal);
   if (result.items.some(item => item.distance_m === null)) throw new Error('附近活动缺少距离。');
   return { ...result, items: result.items.map(item => ({ ...item, distance_m: item.distance_m!, building: item.place.building_id, distance: item.distance_m! })) };
-}
-
-export async function fetchCalendarActivities(start: string, end: string, signal: AbortSignal) {
-  return fetchActivityPages(new URLSearchParams({ as_of: start, activity_before: end, limit: '100' }), signal);
 }
 
 async function fetchActivityPages(params: URLSearchParams, signal: AbortSignal) {

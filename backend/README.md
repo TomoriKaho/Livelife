@@ -46,6 +46,14 @@ uv lock --check
 
 进程停止检查捕获运行中的 PostgreSQL 进程对象，在退出数据库上下文后最多等待 10 秒，确认进程退出且 `postmaster.pid` 已清除；避免 `pg_ctl` 返回与操作系统回收进程之间的短暂时差造成偶发失败。超时仍使测试失败，不通过跳过停止检查或自动重试整个测试掩盖进程残留。
 
+## 日历与活动变更联调
+
+合并主分支的反馈/检索合流迁移后，`0014_merge_calendar_indoor` 将其与 `0013_activity_changes` 汇成单一 head，只连接历史迁移图，不重复修改表或删除数据。从任一分支或两个 head 并存的开发库执行 `alembic upgrade head` 即可；无需手动 `stamp` 或重建数据库。
+
+当前 `/content/calendar` 提供不依赖定位的日期窗口查询，`/content/activities/{UUID}` 提供真实详情与变更记录。新库迁移至 `0014_merge_calendar_indoor`，其中 `0013_activity_changes` 增加日期精度、状态版本和审计；本地开发入口自动升级，独立开发库执行 `uv run alembic upgrade head`。不能用旧 API/worker 绕过状态保护；有托管文章或变更时不能直接降级，需恢复兼容备份。
+
+[信息系统的状态规则和维护入口](app/services/content/README.md#活动变更与有效版本109)说明自动处理、歧义重试、显式 CLI 更正及容量限制；[内容契约](app/api/content_feed/API.md)说明日历/详情，[前端联调](../frontend/README.md#日历真实活动联调)维护页面回归。执行 `uv run pytest tests/test_calendar_changes.py tests/test_activity_splitting.py tests/test_favorites.py tests/test_migrations.py`；真实模型、PostgreSQL、浏览器和 Android 分别记录结果，不把替身测试等同于模型效果。
+
 ## CORS 与浏览器联调
 
 本地服务直接接受浏览器跨域请求，来源白名单在 `app/main.py`：
@@ -59,7 +67,7 @@ uv lock --check
 
 ## 数据库配置与健康检查
 
-迁移 `0012_merge_feedback_retrieval` 将反馈与检索的两个 `0011` 分支合为单一 head，仅合并迁移图，不改写历史迁移、业务表或数据。已有任一分支或同时记录两个 head 的开发库继续执行 `alembic upgrade head`（自动开发入口会执行），无需重建数据库或手动 `stamp`；空库也可直接升级。生产与共享数据库仍按既有授权及备份流程操作。
+迁移 `0012_merge_feedback_retrieval` 合并反馈与检索的两个 `0011` 分支，后续由 `0014_merge_calendar_indoor` 与日历迁移合流；这两个合流迁移仅连接迁移图，不改写历史迁移、业务表或数据。已有任一分支或同时记录两个 head 的开发库继续执行 `alembic upgrade head`（自动开发入口会执行），无需重建数据库或手动 `stamp`；空库也可直接升级。生产与共享数据库仍按既有授权及备份流程操作。
 
 ### 本地数据库自动准备
 

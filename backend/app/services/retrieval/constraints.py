@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, true
 
 from app.db.models import InformationRecord as I
+from app.services.content.calendar import date_window_clause
 from app.services.content.locations import LocationResolver, normalize_location
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -77,7 +78,13 @@ def constraints(
         # to arbitrary old notices. Room/date constraints still apply below.
         clauses.append(I.id.in_(reference_ids))
     if any(word in time_text for word in ("现在", "此刻", "正在")):
-        clauses.append(and_(I.activity_start_at <= now, I.activity_end_at > now))
+        clauses.append(
+            and_(
+                I.activity_status.not_in(["cancelled", "postponed"]),
+                I.activity_start_at <= now,
+                I.activity_end_at > now,
+            )
+        )
     elif invalid_day:
         clauses.append(I.id.is_(None))
     elif day is not None:
@@ -91,11 +98,7 @@ def constraints(
                 and_(I.activity_end_at.is_(None), I.activity_start_at >= start),
             ),
         )
-        clauses.append(
-            overlapping
-            if evening
-            else or_(overlapping, and_(I.activity_start_at.is_(None), I.activity_date == day))
-        )
+        clauses.append(overlapping if evening else date_window_clause(day, day + timedelta(days=1)))
     resolver = LocationResolver(session)
     # Strip explicit question/time prefixes, preserving the resolver's foreign-place
     # and ambiguity rules. Unknown place names are never guessed from embeddings.

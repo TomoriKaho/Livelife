@@ -65,6 +65,9 @@ def database(request, tmp_path):
         "0011_merge_processing_retrieval",
         "0011_user_feedback",
         "both_heads",
+        "0012_merge_feedback_retrieval",
+        "0013_activity_changes",
+        "calendar_and_main_heads",
     ],
 )
 def test_upgrade_from_either_branch_preserves_data(database, start):
@@ -73,11 +76,14 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
     try:
         with db.engine.begin() as connection:
             config.attributes["connection"] = connection
-            for target_revision in (
-                ("0011_merge_processing_retrieval", "0011_user_feedback")
-                if start == "both_heads"
-                else (start,)
-            ):
+            targets = {
+                "both_heads": ("0011_merge_processing_retrieval", "0011_user_feedback"),
+                "calendar_and_main_heads": (
+                    "0013_activity_changes",
+                    "0012_merge_feedback_retrieval",
+                ),
+            }.get(start, (start,))
+            for target_revision in targets:
                 command.upgrade(config, target_revision)
         owner, _ = account(db)
         # Seed through the historical schema, not the current ORM/read policies.

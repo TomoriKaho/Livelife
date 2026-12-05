@@ -26,6 +26,8 @@ class FavoriteItem(BaseModel):
     location: str | None
     place: MapPlace | None
     status: FavoriteStatus
+    activity_status: str = "scheduled"
+    activity_revision: int = 0
 
 
 class FavoritePage(BaseModel):

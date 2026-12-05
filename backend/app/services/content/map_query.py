@@ -100,6 +100,8 @@ def map_activities(session: Session, request: MapActivityQuery) -> MapActivityPa
         items=tuple(
             MapActivity(
                 id=item.id,
+                activity_status=item.activity_status,
+                activity_revision=item.activity_revision,
                 title=item.title,
                 summary=item.content[:300],
                 platform=item.platform,

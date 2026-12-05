@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.db.models import ActivityRecord, ActivitySource, InformationRecord, SourceArticle
 from app.schemas.information import InformationInput
+from app.services.content.changes import protect_confirmed_fields
 from app.services.content.locations import LocationResolver
 from app.services.content.processing.schemas import FIELDS, EvidenceError
 
@@ -30,6 +31,8 @@ def normalize_source(source):
             "source_id": source_id,
             **{field: None for field in (*FIELDS, "place_id")},
             "raw_payload": {},
+            "activity_end_date": None,
+            "activity_all_day": False,
         }
     )
 
@@ -141,7 +144,7 @@ def project(session, record_id, source, *, kind, available=True):
         row = InformationRecord(id=record_id, first_fetched_at=source.fetched_at, **values)
         session.add(row)
     else:
-        for key, value in values.items():
+        for key, value in protect_confirmed_fields(row, values).items():
             setattr(row, key, value)
     return row
 
@@ -251,7 +254,10 @@ def apply(session, job, source, result):
                 updated_at=datetime.now(UTC),
             )
             session.add(row)
-        else:
+        elif (
+            not (projection := session.get(InformationRecord, record_id))
+            or projection.activity_revision == 0
+        ):
             row.facts, row.available, row.updated_at = facts, True, datetime.now(UTC)
         proof = {key: value for key, value in chosen.items() if key != "body_quote"}
         offset = source.content.find(chosen["body_quote"])
@@ -277,7 +283,12 @@ def apply(session, job, source, result):
             )
         else:
             link.active, link.evidence, link.job_id = True, proof, job.id
-        project(session, record_id, item, kind="activity")
+        projection = project(session, record_id, item, kind="activity")
+        if projection.activity_revision:
+            from app.services.content.changes import snapshot
+
+            row.facts = {**facts, **snapshot(projection)}
+            row.available, row.updated_at = projection.available, projection.processed_at
         ids.append(str(record_id))
     for removed in result["selection"]["removed"]:
         record_id = UUID(removed["activity_id"])

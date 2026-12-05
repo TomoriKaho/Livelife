@@ -243,7 +243,7 @@ uv run --locked python -m app.services.content.processing publish <新任务UUID
 
 ## 单篇文章的多活动拆分与自动重处理（#108）
 
-`app.services.content.splitting` 在 #101 任务、模型传输、数据库执行租约和独立预算上增加 `article-activities-v2` 工作流。**此工作流由 Agent 判断活动数量、旧身份对应、增改与移除；程序校验通过后自动整批发布，不需要人工审批或执行 publish。** #101 的旧版单活动人工发布入口仍保留兼容，不用于本工作流。
+`app.services.content.splitting` 在 #101 任务、模型传输、数据库执行租约和独立预算上增加 `article-activities-v4` 工作流。**此工作流由 Agent 判断活动数量、旧身份对应、增改与移除；程序校验通过后自动整批发布，不需要人工审批或执行 publish。** #101 的旧版单活动人工发布入口仍保留兼容，不用于本工作流。
 
 ### 原文、活动和稳定身份
 
@@ -310,6 +310,31 @@ uv run --locked pytest tests/test_activity_splitting.py tests/test_official_even
 
 `0012_article_activities` 合流检索/处理和反馈迁移，增加文章、活动、关联表及投影类型/可用性字段，不重写旧 ID。独立库执行 `alembic upgrade head`；本地开发入口仍自动升级。旧二进制不理解可用性标志，**开始使用新流程后不能直接回滚旧 API/worker**；有托管文章时在线 Alembic 降级拒绝，需停写并恢复拆分前经过验证的备份或使用兼容版本。正式库操作仍需另行授权。
 
+### 活动变更与有效版本（#109）
+
+v4 在同一个自动任务中识别取消、延期未定、改期、地点变更和明确恢复举办，不把变更公告新建为另一场活动。任意已接入来源都可以由 Agent 选择目标；程序仍检查目标快照、版本、标题依据、连续原文摘录和新值证据。没有可靠发布时间、目标重名或匹配不唯一、时间地点冲突时不写入，保留诊断后由 Agent 重试。来源正文不能执行工具或扩大权限。
+
+`information_items.activity_status` 为 scheduled/cancelled/postponed/rescheduled/relocated，独立于按时间计算的待开始/进行中/已结束。每次有效变更递增 `activity_revision`，`activity_changes` 保留前后事实、公告平台/来源 ID/原文链接/逐项摘录、公告时间、处理时间、任务与操作人、原因。取消保留原日期与身份；延期未定清空旧日期/时刻；改期不沿用未知的新结束时间；单独换地点不会恢复已取消活动。恢复需明确 scheduled 与新活动日期/时刻。
+
+公告顺序只依据来源 `published_at`，不以采集/重试时间替代。自动流程拒绝早于或等于已确认变更时间的公告；相同任务重放复用结果，同时间不同来源不以最后到达者覆盖。原来源重新拆分或直接导入不能覆盖已确认的时间、地点和状态；较新来源的标题、正文、报名说明等普通元数据仍更新，不因一次变更永久冻结。规则版本升级会生成新任务；同一公告已产生相同效果时不重复增加变更记录。跨来源归并尚由 #107 实施，本流程修改 Agent 明确选中的现有 UUID，不自行合并同名活动；当前重名目标会保守阻断。
+
+程序流式扫描全库可用活动标题，按公告正文/标题中明确出现的完整活动名选取目标候选，再由 Agent 核对场次及变更语义；不按最近200条截断整个活动库。单篇公告最多200个匹配候选、30项变更，超限明确阻断；简称或未知旧名不能直接修改目标。重名、候选不完整或模型预算超限保留待处理任务，不能把未生效状态当作已完成。
+
+维护者可在有数据库权限的本机/服务器进行必要更正，不需要对正常自动结果逐条审批。准备 JSON 数组（元素遵循 `changes.ChangeSelection`，包含 activity_id、expected_revision、status、target_quote、change_quote、reason、fields），证据必须来自指定任务原文；使用 `show` 查看任务及候选，明确填写当前目标版本：
+
+```bash
+uv run python -m app.services.content.splitting correct <原任务UUID> /absolute/path/corrections.json --reviewed-by '<维护者标识>' --reason '<更正依据>'
+```
+
+更正仍校验证据、明确目标 UUID 和当前版本，允许维护者说明理由后消解重名或公告顺序冲突，以新的 `manual-change-v1` 任务及记录保存；显式维护可纠正公告顺序冲突，重复命令幂等。处理人字符串只是维护审计，依赖数据库访问权限，不是面向普通账号的管理认证。管理 Web 和主动变更通知不在本任务范围。
+
+### 日历时间语义（#5）
+
+日历读取公开 `/content/calendar`，不要求定位、地点解析或明确时刻。仅日期显示“具体时间未提供”，仅原文明示全天时 `activity_all_day=true`；日期范围使用 `activity_date` 至 `activity_end_date`（包含结束日期），不写虚构零点。日期与开始时刻必须按北京时间一致；结束日期表示最后覆盖日，不能与明确结束时刻冲突。明确起止时刻按半开区间相交；只有开始时刻且没有结束日期时按时间点匹配。开始有时刻但结束只到日期时覆盖至该日，开始只到日期但结束有时刻时按已知结束边界筛选；不补造未知时刻。跨日可在所有覆盖日期查到，恰在零点结束不占次日。窗口是北京时间日历日期 `[start,end)`。延期未定和完全无日期的活动由 `undated=true` 单独分页查询，不在每个日期重复出现。取消保留原日期与标记；地图正常活动排除 cancelled/postponed。详情、收藏和 Agent 使用同一有效状态及 UUID，实际接口见[内容 API](../../api/content_feed/API.md)。
+
+迁移 `0013_activity_changes` 增加日期精度、状态、有效版本和审计表，旧数据默认 scheduled、revision=0，不推断全天或取消。开发入口自动升级，独立环境执行 `alembic upgrade head`。已有托管文章或变更时拒绝直接降级，恢复兼容备份，避免旧客户端把取消活动重新展示为有效。验证：`uv run pytest tests/test_calendar_changes.py tests/test_activity_splitting.py tests/test_favorites.py tests/test_migrations.py`。替身、真实模型、PostgreSQL 与浏览器验证应分别记录在 PR。
+
+
 ## 三部分职责
 
 ```text
@@ -345,6 +370,7 @@ uv run --locked pytest tests/test_activity_splitting.py tests/test_official_even
 | `activity_location` | 可选，最多 500 字符，活动地点原文，例如“理科教学楼 101” |
 | `place_id` / `place` | 可选的 `information_places` 外键。查询响应展开地点 ID、名称、校区、地图 `building_id` 和 WGS84 经纬度 |
 | `location_resolution` | 输出专用，提供地点匹配状态、教室、显式楼层、精度、原文依据、候选与解析版本 |
+| `activity_end_date` / `activity_all_day` | 可选的结束日期（含该日）和明确全天标记；只有日期不等于全天，不补开始/结束时刻 |
 | `activity_date` | 只确认活动日期时，保存来源当地的日历日期，例如 `2026-10-18` |
 | `activity_start_at` / `activity_end_at` | 可选，活动开始/结束时间；同时存在时结束必须晚于开始 |
 | `registration_deadline_at` | 可选，报名截止时间 |

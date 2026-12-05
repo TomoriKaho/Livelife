@@ -9,10 +9,11 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.information import InformationInput
+from app.services.content.changes import ChangeSelection, validate_changes
 from app.services.content.processing.schemas import Evidence, EvidenceError
 from app.services.content.processing.selection import Quote
 
-VERSION = "article-activities-v2"
+VERSION = "article-activities-v4"
 
 
 class EventSelection(BaseModel):
@@ -34,6 +35,8 @@ class EventSelection(BaseModel):
     body_quote: str = Field(min_length=1, max_length=20000)
     description_quotes: list[str] = Field(default_factory=list, max_length=5)
     activity_date: Evidence | None = None
+    activity_end_date: Evidence | None = None
+    all_day_quote: str | None = None
     activity_start_at: Evidence | None = None
     activity_end_at: Evidence | None = None
     registration_deadline_at: Evidence | None = None
@@ -72,6 +75,7 @@ class SplitSelection(BaseModel):
     # Global date headers only; other common fields need explicit shared_contexts.
     shared_date_quotes: list[str] = Field(default_factory=list, max_length=10)
     shared_contexts: list[SharedContext] = Field(default_factory=list, max_length=30)
+    changes: list[ChangeSelection] = Field(default_factory=list, max_length=30)
     events: list[EventSelection] = Field(max_length=30)
     removed: list[Removal] = Field(default_factory=list, max_length=200)
 
@@ -142,6 +146,7 @@ def validate_split(selected: SplitSelection, source: InformationInput) -> dict:
             "blocked": "agent_uncertain",
             "review_required": False,
         }
+    validate_changes(selected.changes, source)
     context = source.raw_payload["split_context"]
     previous = {row["id"]: row for row in context["activities"]}
     active = {key for key, row in previous.items() if row["active"]}
@@ -149,7 +154,9 @@ def validate_split(selected: SplitSelection, source: InformationInput) -> dict:
     removed = [str(r.activity_id) for r in selected.removed]
     if len(set(matched + removed)) != len(matched + removed):
         raise EvidenceError("split_duplicate_identity")
-    if not set(matched + removed) <= previous.keys() or not active <= set(matched + removed):
+    if not set(matched + removed) <= previous.keys() or not active <= (
+        set(matched + removed) | {str(c.activity_id) for c in selected.changes}
+    ):
         raise EvidenceError("split_incomplete_or_foreign_identity")
     regions = [region(source.content, event.body_quote) for event in selected.events]
     for index, first in enumerate(regions):
@@ -290,6 +297,18 @@ def validate_split(selected: SplitSelection, source: InformationInput) -> dict:
                 tzinfo=timezone(timedelta(hours=8)),
             )
 
+        end_day = None
+        if event.activity_end_date:
+            own(event.activity_end_date.quote)
+            if event.activity_end_date.value not in event.activity_end_date.quote:
+                raise EvidenceError("split_end_date_not_in_evidence")
+            end_day = explicit_date(event.activity_end_date.value)
+            if end_day is None:
+                raise EvidenceError("split_end_date_not_explicit")
+        if event.all_day_quote:
+            own(event.all_day_quote)
+            if not any(word in event.all_day_quote for word in ("全天", "all day", "all-day")):
+                raise EvidenceError("split_all_day_not_explicit")
         start = clock(event.activity_start_at, inherit=True, field="activity_start_at")
         end = clock(event.activity_end_at, inherit=True, field="activity_end_at")
         common_deadline = common.registration_deadline_at if common else None
@@ -393,6 +412,7 @@ def validate_split(selected: SplitSelection, source: InformationInput) -> dict:
                             v.quote
                             for v in (
                                 event.activity_date,
+                                event.activity_end_date,
                                 event.activity_start_at,
                                 event.activity_end_at,
                                 event.registration_deadline_at,
@@ -400,11 +420,21 @@ def validate_split(selected: SplitSelection, source: InformationInput) -> dict:
                             )
                             if v
                         ],
-                        *[v for v in (event.attendance_quote, event.registration_quote) if v],
+                        *[
+                            v
+                            for v in (
+                                event.attendance_quote,
+                                event.registration_quote,
+                                event.all_day_quote,
+                            )
+                            if v
+                        ],
                     ]
                 )
             ),
             activity_date=day,
+            activity_end_date=end_day,
+            activity_all_day=bool(event.all_day_quote),
             activity_start_at=start,
             activity_end_at=end,
             registration_deadline_at=deadline,

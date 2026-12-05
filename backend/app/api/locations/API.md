@@ -2,7 +2,7 @@
 
 多活动来源可产生多个稳定UUID，分别按本场时间/地点查询；标题与摘要不复制整篇合集，沿用单活动响应和同ID收藏语义。未知开始时间或无地图地点的场次不强行显示为地图事件，可通过[活动列表/详情](../content_feed/API.md#活动列表与详情)读取。只确认日期不推断时刻；移除后排除，恢复沿用原ID。自动更新见[信息系统](../../services/content/README.md#单篇文章的多活动拆分与自动重处理108)。
 
-标准后端 `app.main:app` 注册本接口，只读、无需登录。地图和日历共用本接口和活动 ID。HTTP 层调用信息系统 `content.map_query`；活动入库时统一解析地点，查询时统一完成时间、关键词、半径过滤和排序。地图客户端不再通过地点文本猜测建筑。
+标准后端 `app.main:app` 注册本接口，只读、无需登录。地图、日历与详情共用活动 ID；日历读取独立内容接口。HTTP 层调用信息系统 `content.map_query`；活动入库时统一解析地点，查询时统一完成时间、关键词、半径过滤和排序。地图客户端不再通过地点文本猜测建筑。
 
 地点可以是校内建筑、室外场地或校外地点。`place.building_id` 可为 null；没有校园建筑关联时不得按邻近建筑高亮。信息记录的 `location_resolution.precision` 支持 `building`（关联校园建筑）和 `site`（场地/校外参考点），均不表示入口或室内精度。补充目录及来源见[地点维护](../../services/content/README.md#补充场地与校外地点)。
 
@@ -36,7 +36,7 @@ curl --get http://127.0.0.1:8000/locations/activities \
   --data-urlencode 'keyword=讲座' --data-urlencode 'limit=20'
 ```
 
-日历按可见日期范围传入 `as_of` 和 `activity_before`（北京时间零点），不提供中心或 timestamp，读取所有分页；距离为 null。当前同样只返回有明确开始时间和已解析地点的活动。
+日历改用[内容 API 的 `/content/calendar`](../content_feed/API.md)，支持仅日期、全天、线上及未解析地点，不借用本接口的地图门槛。本接口排除 cancelled/postponed；items 增加 activity_status/activity_revision，改期和换地点返回当前有效值。
 
 附近查询另外传入 `latitude=39.98857`、`longitude=116.30452`、`radius_m=300` 和当前设备 `timestamp`。位置由 #82 平台适配器获取，精度仍由客户端展示，不把精度值当搜索半径。
 

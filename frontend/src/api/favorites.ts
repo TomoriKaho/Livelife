@@ -11,6 +11,7 @@ export interface FavoriteItem {
   location: string | null;
   place: { id: string; name: string; building_id: string | null; latitude: number; longitude: number } | null;
   status: FavoriteStatus;
+  activity_status?: string; activity_revision?: number;
 }
 export interface FavoritePage {
   items: FavoriteItem[]; as_of: string; counts: Record<FavoriteStatus, number>;

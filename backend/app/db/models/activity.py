@@ -43,3 +43,21 @@ class ActivitySource(Base):
     active: Mapped[bool] = mapped_column()
     evidence: Mapped[dict] = mapped_column(JSON)
     job_id: Mapped[UUID] = mapped_column(Uuid)
+
+
+class ActivityChange(Base):
+    __tablename__ = "activity_changes"
+    __table_args__ = (
+        UniqueConstraint("activity_id", "revision", name="uq_activity_change_revision"),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    activity_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    revision: Mapped[int] = mapped_column()
+    before: Mapped[dict] = mapped_column(JSON)
+    after: Mapped[dict] = mapped_column(JSON)
+    evidence: Mapped[dict] = mapped_column(JSON)
+    announced_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    processed_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    job_id: Mapped[UUID] = mapped_column(Uuid)
+    actor: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(String(1000))

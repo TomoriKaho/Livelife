@@ -3,7 +3,13 @@
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
-from app.db.models import ActivityRecord, ActivitySource, InformationRecord, SourceArticle
+from app.db.models import (
+    ActivityChange,
+    ActivityRecord,
+    ActivitySource,
+    InformationRecord,
+    SourceArticle,
+)
 from app.schemas.activity import ActivityDetail
 from app.schemas.information import Information
 
@@ -29,6 +35,26 @@ def activity_detail(session, identity):
         return None
     item = Information.model_validate(rows[0][0])
     canonical = rows[0][1]
+    history = [
+        {
+            "revision": c.revision,
+            "before": c.before,
+            "after": c.after,
+            "evidence": c.evidence,
+            "announced_at": c.announced_at.isoformat(),
+            "processed_at": c.processed_at.isoformat(),
+            "actor": c.actor,
+            "reason": c.reason,
+        }
+        for c in session.scalars(
+            select(ActivityChange)
+            .where(
+                ActivityChange.activity_id == identity,
+                ActivityChange.revision <= item.activity_revision,
+            )
+            .order_by(ActivityChange.revision.desc())
+        )
+    ]
     if canonical is None:
         if not any((item.activity_date, item.activity_start_at, item.activity_location)):
             return None
@@ -38,6 +64,7 @@ def activity_detail(session, identity):
             attendance="unknown",
             registration_text=None,
             sources=[],
+            changes=history,
         )
     if not canonical.available:
         return None
@@ -46,6 +73,7 @@ def activity_detail(session, identity):
         group_id=canonical.group_id,
         attendance=canonical.facts.get("attendance", "unknown"),
         registration_text=canonical.facts.get("registration_text"),
+        changes=history,
         sources=[
             {
                 "article_id": str(article.id),

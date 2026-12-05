@@ -67,6 +67,8 @@ def project(row: Favorite, source: Information | None, now: datetime) -> Favorit
         location=source.activity_location if available else None,
         place=MapPlace.model_validate(source.place) if available and source.place else None,
         status=status_at(start, end, now),
+        activity_status=source.activity_status if available else "unavailable",
+        activity_revision=source.activity_revision if available else 0,
     )
 
 

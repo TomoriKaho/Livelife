@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 连通性检查 | [连通性检查 API](../backend/app/api/demo/API.md) | 客户端与后端连通性测试 |
 | 健康检查 | [健康检查 API](../backend/app/api/health/API.md) | 进程存活及数据库就绪检查 |
-| 公开内容与活动 | [内容 API](../backend/app/api/content_feed/API.md) | 文章列表、活动列表/详情、稳定身份及来源证据；读取不调用模型 |
+| 公开内容与活动 | [内容 API](../backend/app/api/content_feed/API.md) | 文章列表、活动列表/详情、日历日期窗口及变更依据；读取不调用模型 |
 | 个人资料 | [个人资料 API](../backend/app/api/profile/API.md) | 兴趣标签目录、当前用户资料读取与更新 |
 | 活动收藏 | [活动收藏 API](../backend/app/api/favorites/API.md) | 账号级幂等收藏、分页、时间分类及不可用快照 |
 | 用户反馈 | [用户反馈 API](../backend/app/api/feedback/API.md) | 登录提交、幂等回执及账户限流；首期维护仅通过服务器 CLI |

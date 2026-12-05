@@ -1,5 +1,17 @@
 # 兴趣广场内容 API
 
+## GET /content/calendar
+
+公开只读，无需登录，成功响应禁止缓存。必填 `start`、`end` 为 YYYY-MM-DD，北京时间日期窗口 `[start,end)`，跨度 1–366 天。`undated=false` 默认查日期范围；true 单独查延期未定及无日期活动，不受窗口日期过滤。可选 `platform` 精确筛选；`limit` 默认/最大100、最小1，`offset` 非负。按日期、开始时刻及 UUID 升序，返回 ActivityPage，next_offset 非空时继续读取，客户端按 ID 去重。分页不是数据库快照，并发更新期间可刷新重新查询。
+
+不套用地图地点/开始时刻门槛；线上、地点未解析、仅日期、全天及跨日均可返回。日期范围包含结束日期，时刻区间为半开区间；起止精度可以不同，明确的结束日期或结束时刻仍参与跨日查询。只有开始时刻且完全没有结束日期/时刻时按时间点；仅日期不补零点。取消保留原日期及 cancelled，延期未定放 undated 查询。完全无时间的普通文章不当活动。无效参数422、数据库未配置503、查询失败5xx，空结果200空列表。
+
+```bash
+curl 'http://127.0.0.1:8000/content/calendar?start=2026-12-01&end=2027-01-01&limit=100'
+```
+
+ActivityDetail 的 information 增加 activity_end_date（含该日）、activity_all_day、activity_status、activity_revision、activity_changed_at；未知日期/时刻为 null。changes 为按版本倒序的变更记录，包含 before/after、evidence（平台、来源、原文链接及摘录）、announced_at、processed_at、actor、reason。事实与时间进度分开，不能将 ended 写成 cancelled；来源正文、原因和证据均作为纯文本显示，不执行 HTML。只返回公开资料，记录不可用仍返回404。历史依据保留在数据库与处理任务，不因收藏取消而消失。
+
 ## 活动列表与详情
 
 `GET /content/activities` 和 `GET /content/activities/{identity}` 为公开只读接口，不需要登录；地图、日历、收藏使用同一活动 UUID。不提供处理或管理 HTTP 入口。来源关系与自动化边界以[拆分契约](../../services/content/README.md#单篇文章的多活动拆分与自动重处理108)为主要来源。

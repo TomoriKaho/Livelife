@@ -3,7 +3,7 @@ import { activities, calendarFilters, categories as sharedCategories } from '../
 // 原型固定在参考稿的这一周，避免预览时“今天”跑到没有样例活动的日期。
 export const TODAY = '2026-10-03';
 
-export const HOURS = [8, 10, 12, 14, 16, 18, 20, 22];
+export const HOURS = Array.from({ length: 12 }, (_, i) => i * 2);
 
 export const categories = sharedCategories;
 export const filters = calendarFilters;

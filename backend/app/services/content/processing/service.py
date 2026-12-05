@@ -112,6 +112,8 @@ class Processor:
         data = source.model_dump(mode="json")
         for field in (*FIELDS, "place_id"):
             data[field] = None
+        data["activity_end_date"] = None
+        data["activity_all_day"] = False
         data["raw_payload"] = {}
         stable = {k: v for k, v in data.items() if k != "fetched_at"}
         content_hash = digest(stable)

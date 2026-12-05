@@ -50,3 +50,7 @@
 收藏与 Agent 历史/置顶迁移由 `0008_merge_history_favorites` 合流为单一 head，不改写已应用版本。从任一旧分支执行 `alembic upgrade head` 会补齐另一支并合流；合流本身不修改业务数据。降级至合流前会再次出现两条迁移头，按具体分支选择目标并先核对数据删除限制。开发入口自动迁移其本地库，独立库按[后端教程](../../../README.md#数据库配置与健康检查)升级；不在未确认的共享库操作。
 
 在 backend 执行 `uv run pytest tests/test_favorites.py`。真实 PostgreSQL 并发检查执行 `uv run --locked --group local-db pytest tests/test_favorites.py --local-postgres`，只使用独立临时数据库。前端联调见[个人页说明](../../../../frontend/src/pages/more/README.md#账号活动收藏)。
+
+## 活动变更联动
+
+可用收藏条目增加 activity_status/activity_revision，读取当前活动投影；时间分类仍与状态独立。取消不删除收藏，界面优先标明已取消；延期未定清空旧时刻后归时间待定；改期和换地点返回新值。通过公开活动详情的 changes 查看来源及前后事实。内容被清理/不可用时仍沿用最小收藏快照，不把取消伪装为清理。状态规则以[信息系统](../../services/content/README.md#活动变更与有效版本109)为主要来源。

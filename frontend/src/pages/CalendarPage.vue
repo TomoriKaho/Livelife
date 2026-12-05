@@ -17,7 +17,9 @@ export const pageMeta = {
 </script>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
+import { activityLabels } from '../api/activities';
 import { useCalendarActivities } from './calendar/useCalendarActivities';
 import AppIcon from '../components/AppIcon.vue';
 import FavoriteButton from '../components/FavoriteButton.vue';
@@ -34,6 +36,7 @@ import {
   parseKey,
   toKey,
   weekdayLabel,
+  startOfMondayWeek,
 } from './calendar/events.js';
 
 const TODAY = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
@@ -42,18 +45,25 @@ const views = [
   { id: 'week', label: '周' },
 ];
 
-const view = ref('month');
-const category = ref('all');
-const selectedKey = ref(TODAY);
-const monthCursor = ref(parseKey(TODAY));
-const weekStart = ref(parseKey(TODAY));
+const route = useRoute(), router = useRouter();
+const validKey = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && toKey(parseKey(value)) === value;
+const initialKey = validKey(route.query.day) ? route.query.day : TODAY;
+const view = ref(route.query.view === 'week' ? 'week' : 'month');
+const category = ref(typeof route.query.source === 'string' ? route.query.source : 'all');
+const undated = ref(route.query.undated === 'true');
+const selectedKey = ref(initialKey);
+const monthCursor = ref(parseKey(validKey(route.query.month) ? route.query.month : initialKey));
+const weekStart = ref(startOfMondayWeek(parseKey(initialKey)));
+watch([view, category, selectedKey, monthCursor, undated], () => {
+  void router.replace({ query: { view: view.value, source: category.value, day: selectedKey.value, month: toKey(monthCursor.value), undated: undated.value ? 'true' : undefined } });
+});
 
 const windowStart = computed(() => view.value === 'month' ? monthCells(monthCursor.value.getFullYear(), monthCursor.value.getMonth())[0].key : toKey(weekStart.value));
 const windowEnd = computed(() => {
   const start = parseKey(windowStart.value);
   return toKey(addDays(start, view.value === 'month' ? monthCells(monthCursor.value.getFullYear(), monthCursor.value.getMonth()).length : 7));
 });
-const { events, loading, error, reload, filters, categoryOf, eventsOn, marksOn, chipAt } = useCalendarActivities(windowStart, windowEnd);
+const { events, loading, error, reload, filters, categoryOf, eventsOn, marksOn, chipAt, floatingOn } = useCalendarActivities(windowStart, windowEnd, undated);
 const selectedDate = computed(() => parseKey(selectedKey.value));
 const selectedEvents = computed(() => eventsOn(selectedKey.value, category.value));
 const isTodaySelected = computed(() => selectedKey.value === TODAY);
@@ -77,7 +87,7 @@ function setView(next) {
   if (next === 'week') {
     const selected = selectedDate.value;
     const end = addDays(weekStart.value, 6);
-    if (selected < weekStart.value || selected > end) weekStart.value = selected;
+    if (selected < weekStart.value || selected > end) weekStart.value = startOfMondayWeek(selected);
     return;
   }
   monthCursor.value = new Date(selectedDate.value.getFullYear(), selectedDate.value.getMonth(), 1);
@@ -86,6 +96,7 @@ function setView(next) {
 function shift(step) {
   if (view.value === 'month') {
     monthCursor.value = new Date(monthCursor.value.getFullYear(), monthCursor.value.getMonth() + step, 1);
+    selectedKey.value = toKey(monthCursor.value);
     return;
   }
   weekStart.value = addDays(weekStart.value, step * 7);
@@ -133,9 +144,11 @@ function dayPencil(key) {
       </div>
     </div>
 
+    <button v-sketch class="filter-tab sketch" type="button" :aria-pressed="undated" @click="undated = !undated">{{ undated ? '返回日期日历' : '查看时间待定活动' }}</button>
+    <p v-if="category !== 'all' && !filters.some(item => item.id === category)" class="lede">当前来源：{{ category }}，此范围暂无匹配。<button type="button" @click="category = 'all'">清除来源筛选</button></p>
     <p class="lede" role="status">{{ loading ? '正在读取活动…' : error || `当前日期范围 ${events.length} 场真实活动 · 北京时间` }}</p>
     <button v-if="error" type="button" @click="reload">重新加载活动</button>
-    <article v-sketch class="board sketch sketch-white">
+    <article v-if="!undated" v-sketch class="board sketch sketch-white">
       <div class="board-nav">
         <button class="nudge" type="button" :aria-label="view === 'month' ? '上个月' : '上一周'" @click="shift(-1)">
           <AppIcon class="nudge-icon is-left" name="chevron" />
@@ -204,6 +217,7 @@ function dayPencil(key) {
             <span v-if="toKey(day) === TODAY" class="today-tag">今天</span>
           </button>
         </div>
+        <div class="week-row floating-row"><span class="time-gutter">全天 /<br>跨日 /<br>时刻未知</span><div v-for="key in weekKeys" :key="key" class="week-cell"><button v-for="event in floatingOn(key, category)" :key="event.id" type="button" class="chip" :class="{ 'is-cancelled': event.activity_status === 'cancelled' }" @click="selectDay(key)">{{ activityLabels[event.activity_status] }} {{ event.chip }}</button></div></div>
         <div class="week-body">
           <div v-for="row in weekSlots" :key="row.hour" class="week-row">
             <span class="time-gutter">{{ String(row.hour).padStart(2, '0') }}:00</span>
@@ -213,12 +227,13 @@ function dayPencil(key) {
                 :key="event.id"
                 v-sketch
                 class="chip sketch pencil-fill sketch-fill-only sketch-cast"
+                :class="{ 'is-cancelled': event.activity_status === 'cancelled' }"
                 type="button"
                 :data-pencil="categoryOf(event).pencil"
                 :data-cast="categoryOf(event).pencil"
-                :aria-label="event.title"
+                :aria-label="`${activityLabels[event.activity_status]} ${event.title}`"
                 @click="selectDay(cell.key)"
-              >{{ event.chip }}</button>
+              >{{ activityLabels[event.activity_status] }} {{ event.start }} {{ event.chip }}</button>
             </div>
           </div>
         </div>
@@ -243,33 +258,51 @@ function dayPencil(key) {
       </div>
     </article>
 
+    <div v-if="undated" class="filters" role="tablist" aria-label="活动信源">
+        <button
+          v-for="item in filters"
+          :key="`${item.id}-${category === item.id}`"
+          v-sketch
+          class="filter-tab sketch sketch-cast"
+          :class="category === item.id ? 'pencil-fill' : 'sketch-white'"
+          :data-pencil="category === item.id ? item.pencil : undefined"
+          :data-cast="item.pencil"
+          type="button"
+          role="tab"
+          :aria-selected="category === item.id"
+          @click="category = item.id"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
     <div class="agenda-head">
-      <h2 v-sketch class="day-pill sketch pencil-fill" data-pencil="yellow">{{ selectedTitle }}</h2>
+      <h2 v-sketch class="day-pill sketch pencil-fill" data-pencil="yellow">{{ undated ? '时间待定' : selectedTitle }}</h2>
       <p>{{ selectedEvents.length }} 场活动 <AppIcon class="more" name="chevron" /></p>
     </div>
 
     <div v-if="selectedEvents.length" class="agenda">
-      <article v-for="item in selectedEvents" :key="item.id" v-sketch class="event-card sketch sketch-white sketch-cast" :data-cast="categoryOf(item).pencil">
+      <article v-for="item in selectedEvents" :key="item.id" v-sketch class="event-card sketch sketch-white sketch-cast" :class="{ 'is-cancelled': item.activity_status === 'cancelled' }" :data-cast="categoryOf(item).pencil">
         <span class="accent" :data-accent="categoryOf(item).pencil" aria-hidden="true"></span>
-        <a class="event-link" :href="item.source_url" target="_blank" rel="noopener noreferrer" :data-event-id="item.id">
+        <RouterLink class="event-link" :to="{ path: '/detail', query: { id: item.id } }" :data-event-id="item.id">
           <span v-sketch class="badge sketch pencil-fill sketch-cast" :data-pencil="categoryOf(item).pencil" :data-cast="categoryOf(item).pencil">
             <CalendarIcon :name="categoryOf(item).icon" />
           </span>
           <div class="event-copy">
             <div class="event-title">
               <p class="event-kind" :data-accent="categoryOf(item).pencil">{{ categoryOf(item).label }}</p>
-              <h3>{{ item.title }}</h3>
+              <h3>{{ item.title || '未提供标题' }}</h3><strong v-if="activityLabels[item.activity_status]">{{ activityLabels[item.activity_status] }}</strong>
             </div>
             <p class="event-meta">
-              <span><CalendarIcon name="clock" />{{ item.start }}{{ item.end ? `–${item.end}` : '（结束时间未提供）' }}</span>
+              <span><CalendarIcon name="clock" />{{ item.timeLabel }}</span>
               <span><AppIcon class="pin" name="pin" />{{ item.place }}</span>
             </p>
           </div>
-        </a>
+        </RouterLink>
         <FavoriteButton :id="item.id" :platform="item.platform" />
       </article>
     </div>
-    <p v-else-if="!loading && !error" class="empty">{{ category === 'all' ? '这一天还没有安排活动' : '这一天没有这类活动' }}</p>
+    <p v-else-if="!loading && !error" class="empty">{{ undated ? '暂无时间待定的匹配活动' : category === 'all' ? '这一天还没有安排活动' : '这一天没有这类活动' }}</p>
   </section>
 </template>
 
@@ -338,6 +371,9 @@ function dayPencil(key) {
 .save { position: absolute; top: 6px; right: 4px; width: 40px; height: 40px; border: 0; background: transparent; color: var(--ink); display: grid; place-items: center; }
 .save-wash { position: absolute; inset: 6px; background: transparent; }
 .save-icon { position: relative; width: 18px; height: 18px; }
+.is-cancelled { opacity: .65; }
+.is-cancelled h3 { text-decoration: line-through; }
+.floating-row { min-height: 52px; }
 .empty { margin: 8px 2px 0; color: var(--muted); font-size: 13px; }
 @media (max-width: 359px) {
   .calendar-page h1 { font-size: 22px; }
