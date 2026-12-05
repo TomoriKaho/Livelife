@@ -418,7 +418,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           <FavoriteButton :id="liveDetail.id" :platform="liveDetail.platform" />
           <p class="intro-fact"><AppIcon name="clock" /><strong>{{ liveTimeRange(liveDetail) }}</strong></p>
           <p class="intro-fact"><AppIcon name="pin" /><strong>{{ liveDetail.location }}</strong></p>
-          <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `教室 ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
+          <p class="intro-fact">{{ liveDetail.location_resolution?.room ? `${currentBuilding ? buildingIndoor(currentBuilding).roomTerm || '教室' : '空间'} ${liveDetail.location_resolution.room}` : "场地详情见原文" }} · {{ liveDetail.location_resolution?.floor || "楼层未确认" }}</p><p class="intro-copy">{{ liveDetail.summary }}</p>
           <a v-if="liveDetail.source_url" class="intro-more live-source" :href="liveDetail.source_url" target="_blank" rel="noopener noreferrer">查看原文 <AppIcon name="chevron" /></a>
           <p v-else class="live-source-note">此信息没有公开原文链接；来源平台：{{ liveDetail.platform }}。</p>
         </section>

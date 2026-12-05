@@ -4,6 +4,8 @@
 
 地点可以是校内建筑、室外场地或校外地点。`place.building_id` 可为 null；没有校园建筑关联时不得按邻近建筑高亮。信息记录的 `location_resolution.precision` 支持 `building`（关联校园建筑）和 `site`（场地/校外参考点），均不表示入口或室内精度。补充目录及来源见[地点维护](../../services/content/README.md#补充场地与校外地点)。
 
+`location_resolution.room` 保留原文明示的房号或具名空间，仍为可空字符串。`campus-alias-v4` 保留“东区/西区/北配楼/南配楼”，例如“图书馆西区二层201”返回 `room="西区201"`、`floor="二层"`，“图书馆科学报告厅”返回 `room="科学报告厅"`、`floor=null`。提取空间名称不证明其存在或建立室内坐标；地图仅按已有 `place.building_id` 及带来源的室内目录做明确匹配，未知/冲突保留上层位置，多房间不选第一间。无数据库迁移；新采集/重处理使用新解析器，旧持久化结果不会在GET查询时自动重写。
+
 ## GET /locations/activities
 
 | 查询参数 | 类型与默认值 | 含义 |

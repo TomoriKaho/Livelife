@@ -63,7 +63,7 @@ function cacheInterior(model, building) {
     const rooms = sceneRooms(building, f).map(room => {
       const mesh = new THREE.Mesh(extrudeFootprint({ points: room.polygon }, .55), pencilMaterial({ color: '#e7d9ae' }));
       mesh.position.y = .48;
-      mesh.userData = { building: building.id, floor: f, room: room.id, label: room.label, labelPoint: room.labelPoint };
+      mesh.userData = { building: building.id, floor: f, room: room.id, label: room.label, name: room.name, term: buildingIndoor(building).roomTerm || '教室', labelPoint: room.labelPoint };
       pencilEdge(mesh, { opacity: .65 }); interior.add(mesh);
       return mesh;
     });
@@ -190,7 +190,7 @@ function tick(now) {
     for (const mesh of item.rooms) {
       const data = mesh.userData;
       if (data.room !== props.room) continue;
-      labels.value.push({ id: data.room, room: data.room, floor: item.floor, title: `${data.label} · 参考`, count: 0,
+      labels.value.push({ id: data.room, room: data.room, term: data.term, floor: item.floor, title: `${data.label} · 参考`, description: `${data.label}${data.name && data.name !== data.label ? ` ${data.name}` : ''} · 参考`, count: 0,
         ...coordinate(new THREE.Vector3(data.labelPoint[0], item.level.position.y + 1.5, data.labelPoint[1])) });
     }
   }
@@ -403,7 +403,7 @@ onBeforeUnmount(() => { disposed = true; restoreLocationBuilding(); storeysWorke
     <div v-if="failed" class="scene-message" role="alert">此设备暂不能绘制 3D 地图。<br>仍可用下方建筑列表查看楼层活动。</div>
     <template v-if="!failed">
       <div v-for="label in labels" v-show="label.visible && (selected || label.count || nearbyBuildings.some(b => b.id === label.id))" :key="label.id" class="label-anchor" :style="{ left: `${label.x}px`, top: `${label.y}px` }">
-        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor, room]" class="scene-label sketch" :class="{ 'floor-label': selected, current: selected && (label.room ? room === label.room : !room && label.floor === floor) }" :data-pencil="label.room ? (room === label.room ? 'mint' : undefined) : selected ? (!room && label.floor === floor ? 'blue' : undefined) : 'yellow'" :aria-label="label.room ? `取消选择教室 ${label.title}` : selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? (label.room ? room === label.room : !room && label.floor === floor) : undefined" @click="chooseLabel(label)">
+        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor, room]" class="scene-label sketch" :class="{ 'floor-label': selected, current: selected && (label.room ? room === label.room : !room && label.floor === floor) }" :data-pencil="label.room ? (room === label.room ? 'mint' : undefined) : selected ? (!room && label.floor === floor ? 'blue' : undefined) : 'yellow'" :title="label.description || label.title" :aria-label="label.room ? `取消选择${label.term || '教室'} ${label.description || label.title}` : selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? (label.room ? room === label.room : !room && label.floor === floor) : undefined" @click="chooseLabel(label)">
           <span>{{ label.title }}</span><small v-if="label.count && !selected">{{ label.count }}</small>
         </button>
       </div>

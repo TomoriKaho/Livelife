@@ -3,21 +3,23 @@ import { insideFootprint } from './rings.mjs';
 
 export interface IndoorRoom {
   id: string; label: string; aliases: string[]; kind: string;
+  name?: string; zone?: string; sourceRegionId?: string;
   polygon: number[][]; labelPoint: number[];
 }
 export interface IndoorFloor {
   id: string; level: number; label: string; detail: string; sourceIds: string[];
   rooms: IndoorRoom[];
   plan?: { viewBox: number[]; coordinateSystem: string; precision: string; georeferenced: boolean;
-    sourceOrigin?: number[]; sourceScale?: number };
-  sceneProjection?: { kind: string; matrix: number[] };
+    sourceOrigin?: number[]; sourceScale?: number; displayMinWidth?: number; caption?: string; coverageNote?: string };
+  sceneProjection?: { kind: string; matrix: number[]; xStops?: number[][]; yStops?: number[][] };
 }
 export interface IndoorBuilding {
   buildingId: string; detail: string; coverage: string; note: string;
   sourceIds: string[]; floors: IndoorFloor[]; floorsComplete?: boolean;
+  roomTerm?: string;
 }
 type Building = { id: string; levels?: number | null };
-const normalized = (value: string) => value.normalize('NFKC').trim().toUpperCase();
+const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 
 // External geometry profiles and demo venues do not establish real floor identities.
 export function buildingIndoor(building: Building): IndoorBuilding {
@@ -56,10 +58,15 @@ export function resolveIndoorLocation(building: Building, resolution?: { room?: 
     .filter(candidate => candidate.aliases.some(alias => normalized(alias) === room))
     .map(candidate => ({ floor: item, room: candidate })));
   // Conflicting/unknown explicit floors cannot be overridden by a room-number guess.
-  if (matches.length === 1 && (!explicitFloor || floor?.id === matches[0]!.floor.id)) {
-    return { floor: matches[0]!.floor, room: matches[0]!.room, status: 'room' };
+  const candidates = explicitFloor ? matches.filter(match => match.floor.id === floor?.id) : matches;
+  if (candidates.length === 1) {
+    return { floor: candidates[0]!.floor, room: candidates[0]!.room, status: 'room' };
   }
-  return { floor: matches.length ? undefined : floor, room: undefined, status: matches.length ? 'conflict' : floor ? 'floor' : 'building' };
+  if (matches.length && explicitFloor && !candidates.length) return { floor: undefined, room: undefined, status: 'conflict' };
+  // A shared name can establish a common registered floor, but never select one room arbitrarily.
+  const sharedFloor = candidates.length && candidates.every(match => match.floor.id === candidates[0]!.floor.id) ? candidates[0]!.floor : undefined;
+  const knownFloor = floor || sharedFloor;
+  return { floor: knownFloor, room: undefined, status: knownFloor ? 'floor' : 'building' };
 }
 
 export function indoorSources(interior: IndoorBuilding) {
@@ -75,12 +82,31 @@ export function floorGeometryCount(interior: IndoorBuilding) {
 export function sceneRooms(building: Building & { points: number[][]; holes?: number[][][] }, level: number) {
   const floor = buildingIndoor(building).floors.find(item => item.level === level);
   const projection = floor?.sceneProjection;
-  if (!floor || projection?.kind !== 'illustrative' || projection.matrix.length !== 6 || !projection.matrix.every(Number.isFinite)) return [];
+  if (!floor || !projection || !['illustrative', 'illustrative-grid'].includes(projection.kind) || projection.matrix.length !== 6 || !projection.matrix.every(Number.isFinite)) return [];
+  const validStops = (stops?: number[][]) => !!stops && stops.length >= 2 && stops.every((stop, index) =>
+    stop.length === 2 && stop.every(Number.isFinite) && (!index || stop[0]! > stops[index - 1]![0]!));
+  if (projection.kind === 'illustrative-grid' && (!validStops(projection.xStops) || !validStops(projection.yStops))) return [];
+  const interpolate = (value: number, stops: number[][]) => {
+    const index = stops.findIndex((stop, index) => index < stops.length - 1 && value >= stop[0]! && value <= stops[index + 1]![0]!);
+    if (index < 0) return NaN;
+    const [from, to] = [stops[index]!, stops[index + 1]!];
+    return from[1]! + (value - from[0]!) / (to[0]! - from[0]!) * (to[1]! - from[1]!);
+  };
   const [a, b, c, d, e, f] = projection.matrix as [number, number, number, number, number, number];
-  const project = ([x, y]: number[]) => [a * x! + b * y! + c, d * x! + e * y! + f];
+  const project = ([sourceX, sourceY]: number[]) => {
+    const x = projection.kind === 'illustrative-grid' ? interpolate(sourceX!, projection.xStops!) : sourceX!;
+    const y = projection.kind === 'illustrative-grid' ? interpolate(sourceY!, projection.yStops!) : sourceY!;
+    return [a * x + b * y + c, d * x + e * y + f];
+  };
   return floor.rooms.flatMap(room => {
     const polygon = room.polygon.map(project), labelPoint = project(room.labelPoint);
-    // No automatic bounding-box fit for new buildings or rooms outside this mapping.
-    return polygon.every(point => insideFootprint(point, building)) ? [{ ...room, polygon, labelPoint }] : [];
+    // Explicit mappings must keep edges and enclosed courtyards clear too.
+    const samples = polygon.flatMap((point, index) => {
+      const previous = polygon[(index + polygon.length - 1) % polygon.length]!;
+      return [point, ...[.25, .5, .75].map(t => [point[0]! * t + previous[0]! * (1 - t), point[1]! * t + previous[1]! * (1 - t)])];
+    });
+    const coversCourtyard = building.holes?.some(hole => hole.some(point => insideFootprint(point, { points: polygon })));
+    return !coversCourtyard && [labelPoint, ...samples].every(point => point.every(Number.isFinite) && insideFootprint(point, building))
+      ? [{ ...room, polygon, labelPoint }] : [];
   });
 }
