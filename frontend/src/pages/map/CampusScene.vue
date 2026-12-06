@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import campus from '../../assets/maps/campus.json';
 import { center, constrainToBoundary } from './geometry.mjs';
 import { accuracyRadius, buildingsAtDeviceLocation } from './device-location.mjs';
-import { buildingIndoor, floorGeometryCount, sceneRooms } from './indoor';
+import { buildingIndoor, floorGeometryCount, sceneRooms, indoorDisplayGroup } from './indoor';
 import { initialView } from './view.mjs';
 import { mapPalette } from './map-palette.mjs';
 import { createBuilding, profileFor, footprintShape, extrudeFootprint } from './architecture.mjs';
@@ -22,6 +22,7 @@ const modelIdentity = ref(''), modelProgress = ref('0');
 const panTarget = ref(initialView.target.filter((_, i) => i !== 1).join(','));
 let renderer, scene, camera, controls, observer, frame, buildings = [], focusedModel, floorMeshes = [], tween, pointerStart, disposed = false, locationMarker, locationRing, headingCone, contextBuildings, vegetation, centeredOnDevice = false, translucentLocationBuildings = [];
 let storeysWorker, needsRender = true;
+let focusedModels = [];
 let locationBuildingMaterials = [];
 function invalidate() {
   needsRender = true;
@@ -67,7 +68,7 @@ function cacheInterior(model, building) {
       pencilEdge(mesh, { opacity: .65 }); interior.add(mesh);
       return mesh;
     });
-    items.push({ level, slab, rooms, floor: f, x: maxX + 8, z: cz, events: [] });
+    items.push({ buildingId: building.id, level, slab, rooms, floor: f, x: maxX + 8, z: cz, events: [] });
   }
   const roof = model.userData.parts.find(p => p.userData.role === 'roof');
   if (roof) roof.userData.lift = levels.length * gap;
@@ -79,12 +80,14 @@ function expand() {
   if (!scene || loading.value) return;
   const now = performance.now();
   // 从当前坐标反向收拢；不移除原模型，也不新建屋顶或楼体。
-  if (focusedModel && focusedModel.userData.storeys) transitionModel(focusedModel, 0, now, reducedMotion ? 0 : 1050);
+  for (const model of focusedModels) if (model.userData.storeys) transitionModel(model, 0, now, reducedMotion ? 0 : 1050);
   const building = buildings.find(b => b.id === props.selected);
   focusedModel = building ? meshes.get(building.id) : null;
+  const group = building ? buildings.filter(item => indoorDisplayGroup(building).includes(item.id)) : [];
+  focusedModels = group.map(item => meshes.get(item.id)).filter(Boolean);
   floorMeshes = []; modelIdentity.value = focusedModel?.uuid || '';
   const scenic = focusedModel?.userData.profile.scenic;
-  for (const model of meshes.values()) model.visible = !building || scenic || model === focusedModel || !!model.userData.transition;
+  for (const model of meshes.values()) model.visible = !building || scenic || focusedModels.includes(model) || !!model.userData.transition;
   contextBuildings.visible = vegetation.visible = !building || !!scenic;
   const locationVisible = !building && Boolean(props.deviceLocation);
   locationMarker.visible = locationRing.visible = locationVisible;
@@ -98,8 +101,19 @@ function expand() {
     const target = new THREE.Vector3(cx, 16, cz);
     fly(target.clone().add(new THREE.Vector3(68, 58, 100)), target); return;
   }
-  cacheInterior(focusedModel, building);
-  floorMeshes = focusedModel.userData.floorItems || [];
+  for (const member of group) cacheInterior(meshes.get(member.id), member);
+  floorMeshes = focusedModels.flatMap(model => model.userData.floorItems || []);
+  const groupPoints = group.flatMap(member => member.points);
+  const xs = groupPoints.map(point => point[0]), zs = groupPoints.map(point => point[1]);
+  const width = Math.max(...xs) - Math.min(...xs), length = Math.max(...zs) - Math.min(...zs);
+  const gap = Math.max(16, Math.max(width, length, 45) * .42);
+  // The connected wings share a display separation, not measured storey heights.
+  for (const model of focusedModels) {
+    const levels = model.userData.storeys || [];
+    for (const level of levels) level.userData.lift = (level.userData.floor - 1) * gap;
+    const roof = model.userData.parts.find(part => part.userData.role === 'roof');
+    if (roof) roof.userData.lift = levels.length * gap;
+  }
   if (!floorMeshes.length) {
     const target = new THREE.Vector3(cx, focusedModel.userData.profile.height / 2, cz);
     const xs = building.points.map(point => point[0]), zs = building.points.map(point => point[1]);
@@ -108,17 +122,18 @@ function expand() {
     fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(radius / Math.sin(fitAngle))), target); return;
   }
   updateActivities(); highlight();
-  transitionModel(focusedModel, 1, now, reducedMotion ? 0 : 1050);
-  const target = new THREE.Vector3(cx, focusedModel.userData.focusHeight * .48, cz);
+  for (const model of focusedModels) transitionModel(model, 1, now, reducedMotion ? 0 : 1050);
+  const height = Math.max(...focusedModels.map(model => model.userData.profile.height + (model.userData.storeys?.length || 0) * gap + (model.userData.profile.roofRise || 6)));
+  const target = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, height * .48, (Math.min(...zs) + Math.max(...zs)) / 2);
   const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
-  const distance = focusedModel.userData.focusRadius / Math.sin(fitAngle);
+  const distance = Math.hypot(width, height, length) / 2 / Math.sin(fitAngle);
   fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(distance)), target);
 }
 function highlight() {
   invalidate();
-  const selectedRoom = floorMeshes.find(item => item.floor === props.floor)?.rooms.find(mesh => mesh.userData.room === props.room);
+  const selectedRoom = floorMeshes.find(item => item.buildingId === props.selected && item.floor === props.floor)?.rooms.find(mesh => mesh.userData.room === props.room);
   for (const item of floorMeshes) {
-    const selectedFloor = item.floor === props.floor && !selectedRoom;
+    const selectedFloor = item.buildingId === props.selected && item.floor === props.floor && !selectedRoom;
     item.slab.material.color.set(selectedFloor ? '#a9cfe5' : '#f4ecd8');
     item.slab.children[0].material.color.set(selectedFloor ? '#425d70' : '#383d39');
     for (const mesh of item.rooms) {
@@ -131,7 +146,7 @@ function highlight() {
 function updateActivities() {
   invalidate();
   for (const item of floorMeshes) {
-    item.events = props.activities.filter(a => a.building === props.selected && a.floor === item.floor);
+    item.events = props.activities.filter(a => a.building === item.buildingId && a.floor === item.floor);
 
   }
 }
@@ -174,7 +189,7 @@ function tick(now) {
   panTarget.value = `${x.toFixed(2)},${z.toFixed(2)}`;
   for (const model of meshes.values()) {
     if (animateModel(model, now)) renderer.shadowMap.needsUpdate = true;
-    if (props.selected && !focusedModel?.userData.profile.scenic && model !== focusedModel && !model.userData.transition) model.visible = false;
+    if (props.selected && !focusedModel?.userData.profile.scenic && !focusedModels.includes(model) && !model.userData.transition) model.visible = false;
   }
   modelProgress.value = (focusedModel?.userData.progress || 0).toFixed(3);
   const animating = Boolean(tween) || [...meshes.values()].some(model => model.userData.transition);
@@ -182,7 +197,7 @@ function tick(now) {
   needsRender = false;
   renderer.render(scene, camera);
   // DOM 标签跟随 3D 相机投影，键盘也能点击；不依赖纹理字体或外网资源。
-  labels.value = props.selected ? floorMeshes.map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
+  labels.value = props.selected ? floorMeshes.filter(item => item.buildingId === props.selected).map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
     const b = buildings.find(b => b.id === v.id), c = center(b.points);
     return { id: v.id, title: v.label, count: props.activities.filter(a => a.building === v.id).length, ...coordinate(new THREE.Vector3(c[0], profileFor(b).height + 7, c[1])) };
   });

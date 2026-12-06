@@ -18,6 +18,14 @@ export interface IndoorBuilding {
   buildingId: string; detail: string; coverage: string; note: string;
   sourceIds: string[]; floors: IndoorFloor[]; floorsComplete?: boolean;
   roomTerm?: string;
+  connectedBuildings?: { buildingId: string; label: string }[];
+}
+
+// Only explicitly documented, reciprocal building links form a display group.
+export function indoorDisplayGroup(building: Building) {
+  return [building.id, ...(buildingIndoor(building).connectedBuildings || [])
+    .filter(link => buildingIndoor({ id: link.buildingId }).connectedBuildings?.some(back => back.buildingId === building.id))
+    .map(link => link.buildingId)];
 }
 type Building = { id: string; levels?: number | null };
 const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase();

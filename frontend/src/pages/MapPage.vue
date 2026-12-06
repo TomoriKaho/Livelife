@@ -14,7 +14,7 @@ import { authState } from '../api/auth';
 import AppIcon from '../components/AppIcon.vue';
 import ActivityDrawer from './map/ActivityDrawer.vue';
 import IndoorExplorer from './map/IndoorExplorer.vue';
-import { buildingIndoor, resolveIndoorLocation } from './map/indoor';
+import { buildingIndoor, resolveIndoorLocation, indoorDisplayGroup } from './map/indoor';
 import OsmAttribution from './map/OsmAttribution.vue';
 import mascot from '../assets/mascot.png';
 import campus from '../assets/maps/campus.json';
@@ -251,6 +251,8 @@ function closeDetail() {
   drawer.value?.setState(drawer.value?.getState() || 'expanded');
 }
 function select(id) {
+  const previousFloor = floor.value;
+  const connected = selected.value && id !== selected.value && indoorDisplayGroup({ id: selected.value }).includes(id);
   selectedRoom.value = null;
   favoriteRouteGeneration++;
   favoriteRouteLoading.value = false; favoriteRouteError.value = '';
@@ -265,7 +267,8 @@ function select(id) {
   }
   selected.value = id; search.value = '';
   const building = campus.buildings.find(item => item.id === id);
-  floor.value = building ? buildingIndoor(building).floors[0]?.level || 1 : 1;
+  floor.value = building ? (connected && buildingIndoor(building).floors.some(item => item.level === previousFloor)
+    ? previousFloor : buildingIndoor(building).floors[0]?.level || 1) : 1;
 }
 function syncDeviceLocation(location) {
   if (!location) { deviceLocation.value = null; outsideCampus.value = false; return; }
@@ -469,7 +472,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
         </section>
         <p v-if="currentBuilding.scenic" class="landmark-note">未名湖东南的十三重密檐塔。{{ mode === '2d' ? '俯视图展示塔顶与湖岸位置，切换 3D 可环绕查看塔身。' : '保留完整外观，拖动地图可环绕查看塔身与湖岸。' }}<small>外观为实景特征的简化建模 · 此地标暂无示例楼层活动</small></p>
         <IndoorExplorer v-if="!currentBuilding.scenic" :building="currentBuilding" :floor="floor" :selected-room="selectedRoom" :activities="matchedActivities"
-          @floor="selectFloor" @update:selected-room="selectRoom" @activity="openLiveActivity" />
+          @floor="selectFloor" @building="select" @update:selected-room="selectRoom" @activity="openLiveActivity" />
       </template>
       <template v-else>
         <section class="nearby-block">

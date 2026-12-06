@@ -5,7 +5,7 @@ import { buildingIndoor, indoorSources, resolveIndoorLocation, type IndoorRoom }
 interface Activity { id: string; title: string | null; building: string | null; location: string;
   location_resolution?: { room?: string | null; floor?: string | null } | null }
 const props = defineProps<{ building: { id: string; levels?: number | null }; floor: number; activities: Activity[]; selectedRoom?: string | null }>();
-const emit = defineEmits<{ floor: [number]; activity: [Activity]; 'update:selectedRoom': [string | null] }>();
+const emit = defineEmits<{ floor: [number]; activity: [Activity]; building: [string]; 'update:selectedRoom': [string | null] }>();
 const interior = computed(() => buildingIndoor(props.building));
 const roomTerm = computed(() => interior.value.roomTerm || '教室');
 const activeFloor = computed(() => interior.value.floors.find(item => item.level === props.floor));
@@ -35,6 +35,9 @@ function labelSize(room: IndoorRoom) {
 <template>
   <section class="indoor-explorer" aria-label="建筑室内信息" :data-detail="interior.detail">
     <p class="indoor-note">{{ interior.note }}</p>
+    <div v-if="interior.connectedBuildings?.length" class="room-options" aria-label="连接楼翼">
+      <button v-for="link in interior.connectedBuildings" :key="link.buildingId" type="button" @click="emit('building', link.buildingId)">连接楼翼：{{ link.label }} ↗</button>
+    </div>
     <div v-if="interior.floors.length" class="indoor-floors" role="tablist" aria-label="选择已登记楼层">
       <button v-for="item in interior.floors" :key="item.id" type="button" role="tab" :aria-selected="floor === item.level"
         :class="{ active: floor === item.level }" @click="emit('floor', item.level)">{{ item.label }}<small>{{ item.detail === 'room' ? `${roomTerm}图` : '楼层' }}</small></button>
