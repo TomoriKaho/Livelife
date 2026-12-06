@@ -33,6 +33,7 @@ export interface InterestTag {
 
 /** 当前用户个人资料，契约见 backend/app/api/profile/API.md */
 export interface Profile {
+  avatar_id: 'student' | 'star' | 'leaf';
   display_name: string;
   bio: string;
   interests: string[];

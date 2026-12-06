@@ -2,7 +2,7 @@
  * 个人资料与兴趣标签请求：GET /profile/interests、GET /profile/me、PATCH /profile/me。
  * 服务端契约见 backend/app/api/profile/API.md；客户端行为见本目录 README.md。
  */
-import { readAuthToken, writeAuthToken } from './auth';
+import { authState, clearSession, readAuthToken, writeAuthToken } from './auth';
 import { getApiBaseUrl } from '../platform/web';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
@@ -28,6 +28,8 @@ async function request<T>(
   init: RequestInit,
   token: string | null,
 ): Promise<ProfileResult<T>> {
+  const revision = authState.revision;
+  const sameSession = () => !token || (token === readAuthToken() && revision === authState.revision);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
   try {
@@ -35,6 +37,7 @@ async function request<T>(
     catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : '无法确认安装包状态，请联网重试。' };
     }
+    if (!sameSession()) return { ok: false, error: '登录账号已变更，请重新读取资料。' };
     const expectedConfig = previewState.enabled ? previewState.config : null;
     if (previewState.enabled && !expectedConfig) {
       return { ok: false, error: previewState.error || '测试配置不可用，请先重新读取配置。' };
@@ -46,18 +49,28 @@ async function request<T>(
     };
     if (token) headers.Authorization = `Bearer ${token}`;
     const resp = await fetch(`${baseUrl}${path}`, { ...init, headers, signal: controller.signal });
+    if (!sameSession()) return { ok: false, error: '登录账号已变更，请重新读取资料。' };
     const responseSha = resp.headers.get('X-Livelife-Backend-SHA');
     if (expectedConfig && (responseSha === null || !/^[0-9a-f]{40}$/.test(responseSha)
       || (expectedConfig.backend_mode !== 'staging' && responseSha !== expectedConfig.backend_sha))) {
       return { ok: false, error: '响应后端版本与测试配置不符，请刷新配置并检查部署状态。' };
     }
-    if (resp.status === 401) return { ok: false, error: '登录状态已失效，请重新登录。', status: 401 };
+    if (resp.status === 401) { if (token) clearSession(); return { ok: false, error: '登录状态已失效，请重新登录。', status: 401 }; }
     if (resp.status === 503) return { ok: false, error: '后端数据库未配置，资料暂时不可用。', status: 503 };
     if (resp.status === 400 || resp.status === 422) {
-      return { ok: false, error: '提交的内容不符合要求，请检查昵称、简介和兴趣标签。', status: resp.status };
+      return { ok: false, error: '提交的内容不符合要求，请检查头像、昵称、简介和兴趣标签。', status: resp.status };
     }
     if (!resp.ok) return { ok: false, error: `后端返回 HTTP ${resp.status}。`, status: resp.status };
-    return { ok: true, data: (await resp.json()) as T };
+    const data = (await resp.json()) as T;
+    if (!sameSession()) return { ok: false, error: '登录账号已变更，请重新读取资料。' };
+    if (path === '/profile/me') {
+      const profile = data as Partial<Profile> | null;
+      if (!profile || typeof profile.display_name !== 'string' || typeof profile.bio !== 'string'
+        || !Array.isArray(profile.interests) || !profile.interests.every(tag => typeof tag === 'string')) {
+        return { ok: false, error: '资料回执格式无效，请重新读取确认。' };
+      }
+    }
+    return { ok: true, data };
   } catch (error) {
     if (controller.signal.aborted) return { ok: false, error: '连接超时，请稍后重试。' };
     if (error instanceof SyntaxError) return { ok: false, error: '后端响应不是有效的 JSON。' };
@@ -81,6 +94,7 @@ export async function fetchProfile(): Promise<ProfileResult<Profile>> {
 
 /** 只提交出现的字段；interests 为整体替换。 */
 export interface ProfilePatch {
+  avatar_id?: Profile['avatar_id'];
   display_name?: string;
   bio?: string;
   interests?: string[];

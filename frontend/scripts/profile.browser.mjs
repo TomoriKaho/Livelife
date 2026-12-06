@@ -19,7 +19,7 @@ async function withProfileFixture(check) {
   const key = 'livelife.auth.token', local = localStorage.getItem(key), session = sessionStorage.getItem(key);
   const user = authState.user;
   const preview = { ...previewState }, android = androidState.config;
-  const fixture = { profile: { display_name: '回归测试用户', bio: '', interests: [] }, deleteStatus: 400, deleteNetworkError: false,
+  const fixture = { profile: { display_name: '回归测试用户', bio: '', interests: [], avatar_id: 'student' }, deleteStatus: 400, deleteNetworkError: false,
     sha: 'a'.repeat(40), profileRequests: 0, profilePatches: [], profileStatus: 200, profileNetworkError: false,
     profileReadGate: null, releaseProfileRead: null, status: null, statusOffline: false,
     passwordStatus: 204, passwordRequests: 0, passwordResponses: 0, passwordGate: null, releasePassword: null, passwordNetworkError: false };
@@ -299,5 +299,30 @@ export async function verifyProfileConfiguration() {
       assert(fixture.profileRequests === requests, 'Profile request escaped the APK status gate');
     }
     return ['matching/missing/malformed/mismatched SHA; staging updates; ready/released/expired/offline APK gates'];
+  });
+}
+
+
+export async function verifyAvatarSelection() {
+  return withProfileFixture(async fixture => {
+    const button = text => [...document.querySelectorAll('#app button')].find(b => b.textContent.trim() === text);
+    const edit = () => document.querySelector('#app button[aria-label="编辑个人资料"]');
+    const choose = label => document.querySelector(`#app button[aria-label="选择${label}头像"]`);
+    await router.push('/more'); await waitFor(() => edit() && !edit().disabled);
+    edit().click(); await waitFor(() => choose('小星星'));
+    choose('小星星').click(); button('取消').click(); await waitFor(() => edit());
+    assert(fixture.profilePatches.length === 0, 'Cancel sent a write');
+    edit().click(); await waitFor(() => choose('燕园同学'));
+    assert(choose('燕园同学').getAttribute('aria-pressed') === 'true', 'Cancel retained draft');
+    choose('小树叶').click(); fixture.profileStatus = 503; button('保存资料').click();
+    await waitFor(() => document.querySelector('#app .profile-form [role="alert"]'));
+    assert(choose('小树叶').getAttribute('aria-pressed') === 'true', 'Failure lost draft');
+    assert(!document.querySelector('#app .profile-header'), 'Failed save navigated away');
+    fixture.profileStatus = 200; button('保存资料').click(); await waitFor(() => edit());
+    assert(fixture.profile.avatar_id === 'leaf', 'Avatar was not sent to backend');
+    await router.push('/calendar'); await router.push('/more'); await waitFor(() => edit() && !edit().disabled);
+    edit().click(); await waitFor(() => choose('小树叶'));
+    assert(choose('小树叶').getAttribute('aria-pressed') === 'true', 'Reentry did not restore avatar');
+    return 'avatar selection, cancel, failure, save and reentry passed (mock API)';
   });
 }

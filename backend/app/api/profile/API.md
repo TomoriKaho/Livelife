@@ -18,10 +18,10 @@
 
 ## `GET /profile/me`
 
-需要 Bearer 令牌。首次读取时创建空资料。响应：
+需要 Bearer 令牌。首次读取时创建空资料及默认头像。响应：
 
 ```json
-{"display_name":"","bio":"","interests":[]}
+{"display_name":"","bio":"","interests":[],"avatar_id":"student"}
 ```
 
 ## `PATCH /profile/me`
@@ -30,6 +30,7 @@
 
 | 字段 | 类型 | 约束 |
 | --- | --- | --- |
+| `avatar_id` | string | 仅 `student`（燕园同学）、`star`（小星星）、`leaf`（小树叶）；不可为 null，省略则保留已有选择 |
 | `display_name` | string | 去除首尾空格后 1–32 字符 |
 | `bio` | string | 去除首尾空格后不超过 200 字符 |
 | `interests` | string[] | 不超过 10 个、必须来自标签目录、不可重复；整体替换已有选择 |
@@ -45,3 +46,11 @@
 | 未配置数据库 | 503 | `detail` 为 `Database is not configured` |
 
 资料与兴趣写入在同一次事务内完成；兴趣整体替换不保留旧标签。受保护接口响应带 `Cache-Control: no-store`。
+
+## 内置头像与兼容性
+
+`0017_profile_avatar` 为旧资料补齐默认 `student`，首次创建的资料同样使用此默认值。读取未知或历史空值时回退 `student`；写入始终校验固定 ID，非法 ID 返回422，不接受上传、外链或自定义图片。头像、昵称和简介在同一资料事务中保存；所有权沿用当前 Bearer 账号，不能指定其他用户。
+
+独立数据库在启动新 API 前执行 `alembic upgrade head`，本地开发入口自动升级。旧客户端不提交头像时保留已有选择；新客户端遇到不支持头像的旧后端不能提示头像保存成功，应配套升级。降级至 `0016_article_feed` 会丢失头像选择，昵称、简介与兴趣保留；恢复需重新选择头像或还原备份。
+
+专项回归：`pytest tests/test_profiles.py tests/test_migrations.py --local-postgres`，需安装后端 `local-db` 依赖组；覆盖旧资料迁移/降级保留、默认头像、非法值及多会话账号隔离。
