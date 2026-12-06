@@ -74,42 +74,64 @@ def submit_feedback(
 
 
 def change_status(
-    session: Session, feedback_id: UUID, target: str, *, actor: str, reason: str, version: int
+    session: Session,
+    feedback_id: UUID,
+    target: str,
+    *,
+    actor: str,
+    reason: str,
+    version: int,
+    public_note: str | None = None,
 ) -> bool:
     actor, reason = actor.strip(), reason.strip()
     if target not in STATUSES or not 1 <= len(actor) <= 100 or not 1 <= len(reason) <= 1000:
         raise FeedbackError(422, "Valid status, actor (1-100) and reason (1-1000) required")
     if "\x00" in actor + reason or version < 1:
         raise FeedbackError(422, "Invalid audit fields or version")
+    if public_note is not None:
+        public_note = public_note.strip()
+        if len(public_note) > 1000 or "\x00" in public_note:
+            raise FeedbackError(422, "Public note must be at most 1000 characters without NUL")
     try:
         owner = session.scalar(select(UserFeedback.user_id).where(UserFeedback.id == feedback_id))
         if owner is None:
             raise FeedbackError(404, "Feedback not found")
         lock_owner(session, owner)
         row = session.scalar(
-            select(UserFeedback).where(UserFeedback.id == feedback_id).with_for_update()
+            select(UserFeedback)
+            .where(UserFeedback.id == feedback_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if row is None:
             raise FeedbackError(404, "Feedback not found")
         if row.version != version:
             raise FeedbackError(409, "Feedback changed; show it again and use the current version")
-        if row.status == target:
+        note = (
+            (public_note or None)
+            if public_note is not None or row.status != target
+            else row.public_note
+        )
+        if row.status == target and row.public_note == note:
             session.commit()
             return False
+        changed_at = datetime.now(UTC)
         session.add(
             FeedbackEvent(
                 id=uuid4(),
                 feedback_id=row.id,
-                created_at=datetime.now(UTC),
+                created_at=changed_at,
                 actor=actor,
                 reason=reason,
                 from_status=row.status,
                 to_status=target,
                 version=row.version + 1,
+                public_note=note,
             )
         )
         row.status = target
         row.version += 1
+        row.public_note, row.updated_at = note, changed_at
         session.commit()
         return True
     except Exception:

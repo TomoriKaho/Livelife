@@ -39,7 +39,16 @@ def candidate_gate(candidate, location):
 
 
 def job_gate(job, session):
-    if job.version.startswith("article-activities-"):
+    if job.version.startswith(("poster-recognition-", "poster-manual-")):
+        reasons = (job.result or {}).get("blocking_reasons", [])
+        return {
+            "review_required": bool(reasons) or job.status != "needs_review",
+            "eligible_for_confirmation": False,
+            "recognition_ready": job.status == "needs_review" and not reasons,
+            "blocking_reasons": reasons,
+            "next_action": "retry_or_correct_recognition" if reasons else "run_poster_workflow",
+        }
+    if job.version.startswith(("article-activities-", "poster-activities-")):
         return {
             "review_required": False,
             "eligible_for_confirmation": False,
@@ -47,6 +56,8 @@ def job_gate(job, session):
             "blocked": (job.result or {}).get("blocked"),
             "next_action": "submit_again_for_agent_reconciliation"
             if (job.result or {}).get("blocked")
+            else "run_poster_workflow"
+            if job.version.startswith("poster-")
             else "run_split_workflow",
         }
     if job.status not in {"needs_review", "published"}:

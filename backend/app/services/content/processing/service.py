@@ -228,6 +228,8 @@ class Processor:
             parent = s.get(ProcessingJob, packet.source_job_id)
             if not parent:
                 raise ProcessingError("job_not_found")
+            if parent.version.startswith("poster-"):
+                raise ProcessingError("poster_recognition_fallback_required")
             if parent.status not in {"failed", "needs_review"}:
                 raise ProcessingError("job_not_fallback_ready")
             if fingerprint(parent) != packet.source_fingerprint:
@@ -341,12 +343,18 @@ class Processor:
             recent = s.scalar(
                 select(func.count())
                 .select_from(ProcessingAttempt)
-                .where(ProcessingAttempt.started_at >= now - timedelta(minutes=1))
+                .where(
+                    ProcessingAttempt.started_at >= now - timedelta(minutes=1),
+                    # Local OCR reserves image/CPU slots through its own admission check.
+                    ProcessingAttempt.reserved_tokens > 0,
+                )
             )
             if not error and spent + reservation > limits.daily_tokens:
                 error = "budget_exhausted"
             if not error and recent >= limits.requests_per_minute:
                 error = "rate_limited"
+            if not error and hasattr(self.model, "admission"):
+                error = self.model.admission(s, now)
             if error:
                 job.status, job.error, job.updated_at = "failed", error, now
                 s.execute(update(ProcessingGate).values(owner=None, lease_until=now))
@@ -388,7 +396,11 @@ class Processor:
 
                 phase = "validate_split_evidence"
                 selection = SplitSelection.model_validate_json(output)
-                result = validate_split(selection, source)
+                result = (
+                    self.model.validate_selection(selection, source)
+                    if hasattr(self.model, "validate_selection")
+                    else validate_split(selection, source)
+                )
             elif getattr(self.model, "selects_spans", False):
                 from app.services.content.processing.selection import Selection, convert_selection
 
@@ -499,7 +511,7 @@ class Processor:
                     .values(updated_at=datetime.now(UTC))
                 )
                 job = s.get(ProcessingJob, job_id)
-                if job and job.version.startswith("article-activities-"):
+                if job and job.version.startswith(("article-activities-", "poster-")):
                     raise ProcessingError("automatic_split_workflow_required")
                 if job and job.status == "published":
                     return UUID(job.review["information_id"])

@@ -52,12 +52,22 @@ def parser() -> argparse.ArgumentParser:
     update.add_argument("--version", type=int, required=True)
     update.add_argument("--actor", required=True)
     update.add_argument("--reason", required=True)
+    update.add_argument("--public-note", help="User-visible text, 0-1000 chars; empty clears it")
     return root
 
 
 def summary(row: UserFeedback) -> dict:
     return {
-        key: getattr(row, key) for key in ("id", "user_id", "submitted_at", "status", "version")
+        key: getattr(row, key)
+        for key in (
+            "id",
+            "user_id",
+            "submitted_at",
+            "status",
+            "version",
+            "public_note",
+            "updated_at",
+        )
     }
 
 
@@ -73,6 +83,7 @@ def execute(args: argparse.Namespace, database: Database) -> dict:
                 actor=args.actor,
                 reason=args.reason,
                 version=args.version,
+                public_note=args.public_note,
             )
             return {"id": args.id, "changed": changed}
         if args.action == "show":
@@ -97,6 +108,7 @@ def execute(args: argparse.Namespace, database: Database) -> dict:
                             "from_status",
                             "to_status",
                             "version",
+                            "public_note",
                         )
                     }
                     for event in events

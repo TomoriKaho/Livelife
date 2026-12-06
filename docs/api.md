@@ -19,7 +19,7 @@
 | 应用内通知与本地提醒 | [通知 API](../backend/app/api/notifications/API.md) | 本人消息、已读及 Android 本地计划；本期无远程系统推送 |
 | 活动收藏 | [活动收藏 API](../backend/app/api/favorites/API.md) | 账号级幂等收藏、分页、时间分类及不可用快照 |
 | 文章收藏 | [文章收藏 API](../backend/app/api/favorites/ARTICLES.md) | 独立账号资源、当前原文与分类投影、不可用最小快照 |
-| 用户反馈 | [用户反馈 API](../backend/app/api/feedback/API.md) | 登录提交、幂等回执及账户限流；首期维护仅通过服务器 CLI |
+| 用户反馈 | [用户反馈 API](../backend/app/api/feedback/API.md) | 登录提交、幂等回执、本人历史/详情与公开进度；维护仍通过服务器 CLI |
 | 地图活动 | [地图活动查询 API](../backend/app/api/locations/API.md) | 信息系统统一完成地点关联、时间/关键词/半径筛选，返回地图结构化结果 |
 | Agent 对话 | [Agent API](../backend/app/api/agent/API.md) | 账户 Bearer、长期多会话、所有权、用户额度与 SSE |
 | 账户与认证 | [账户与认证 API](../backend/app/api/accounts/API.md) | 校园邮箱验证、注册、登录、会话与用户身份 |

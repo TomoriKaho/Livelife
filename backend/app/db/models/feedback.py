@@ -29,6 +29,8 @@ class UserFeedback(Base):
     submitted_at: Mapped[datetime] = mapped_column(UTCDateTime())
     status: Mapped[str] = mapped_column(String(16))
     version: Mapped[int] = mapped_column()
+    public_note: Mapped[str | None] = mapped_column(String(1000))
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
 
 class FeedbackEvent(Base):
@@ -43,3 +45,4 @@ class FeedbackEvent(Base):
     from_status: Mapped[str] = mapped_column(String(16))
     to_status: Mapped[str] = mapped_column(String(16))
     version: Mapped[int] = mapped_column()
+    public_note: Mapped[str | None] = mapped_column(String(1000))

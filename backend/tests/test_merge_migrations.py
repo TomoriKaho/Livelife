@@ -68,6 +68,8 @@ def database(request, tmp_path):
         "0012_merge_feedback_retrieval",
         "0013_activity_changes",
         "calendar_and_main_heads",
+        "0017_email_code_purpose",
+        "0017_profile_avatar",
     ],
 )
 def test_upgrade_from_either_branch_preserves_data(database, start):
@@ -114,23 +116,26 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
         feedback_present = "user_feedback" in tables
         feedback_id, event_id = uuid4(), uuid4()
         if feedback_present:
-            with db.session_factory.begin() as session:
-                session.add(
-                    UserFeedback(
-                        id=feedback_id,
-                        user_id=owner,
-                        client_request_id=uuid4(),
+            # Seed historical columns through reflection; the current ORM also
+            # contains the later public-progress fields.
+            with db.engine.begin() as connection:
+                feedback = Table("user_feedback", MetaData(), autoload_with=connection)
+                events = Table("feedback_events", MetaData(), autoload_with=connection)
+                connection.execute(
+                    feedback.insert().values(
+                        id=feedback_id.hex,
+                        user_id=owner.hex,
+                        client_request_id=uuid4().hex,
                         content="合流前的反馈",
                         submitted_at=datetime.now(UTC),
                         status="processing",
                         version=2,
                     )
                 )
-                session.flush()
-                session.add(
-                    FeedbackEvent(
-                        id=event_id,
-                        feedback_id=feedback_id,
+                connection.execute(
+                    events.insert().values(
+                        id=event_id.hex,
+                        feedback_id=feedback_id.hex,
                         created_at=datetime.now(UTC),
                         actor="migration-test",
                         reason="保留审核依据",
@@ -224,10 +229,12 @@ def test_upgrade_from_either_branch_preserves_data(database, start):
                 assert feedback.content == "合流前的反馈"
                 assert feedback.user_id == owner and feedback.status == "processing"
                 assert feedback.version == 2
+                assert feedback.public_note is None and feedback.updated_at is None
                 event = session.get(FeedbackEvent, event_id)
                 assert event.feedback_id == feedback_id and event.reason == "保留审核依据"
                 assert event.from_status == "pending" and event.to_status == "processing"
                 assert event.version == 2
+                assert event.public_note is None
             if processing_present:
                 job = session.get(ProcessingJob, job_id)
                 assert job.source == {"content": "原文"}

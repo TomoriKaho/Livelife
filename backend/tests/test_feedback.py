@@ -115,7 +115,7 @@ async def test_persists_once_and_replays_original_receipt_after_processing(clien
 
 
 @pytest.mark.anyio
-async def test_account_namespace_and_no_public_read_or_processing_routes(client, database):
+async def test_account_namespace_and_no_user_processing_routes(client, database):
     _, owner = account(database)
     _, other = account(database)
     request = payload()
@@ -124,12 +124,12 @@ async def test_account_namespace_and_no_public_read_or_processing_routes(client,
     assert first["id"] != second["id"]
     for headers in ({}, owner, other):
         for method, path in [
-            ("GET", "/feedback"),
-            ("GET", f"/feedback/{first['id']}"),
             ("PATCH", f"/feedback/{first['id']}"),
             ("POST", "/feedback/list"),
         ]:
             assert (await client.request(method, path, headers=headers)).status_code in (404, 405)
+    assert (await client.get("/feedback")).status_code == 401
+    assert (await client.get(f"/feedback/{first['id']}", headers=other)).status_code == 404
     assert counts(database) == (2, 0)
 
 

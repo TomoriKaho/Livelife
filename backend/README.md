@@ -4,6 +4,8 @@
 
 ## 后端安装、启动与检查
 
+公开海报采用可选 `posters` 依赖组及显式内部 worker，安装、`POSTER_*` 配置、原件保留、迁移 `0021_poster_media`、重试及分阶段真实验收见[海报识别说明](app/services/content/posters/README.md)。API 启动不会自动下载 OCR 权重或处理图片，普通文本和模型服务配置保持原有入口。
+
 兴趣广场公开内容列表提供 [`GET /content/articles`](app/api/content_feed/API.md)，支持分页、关键词、平台、来源与固定兴趣标签筛选；基础阅读不依赖模型，分类结果由既有推荐 worker 后台提供。
 
 后端使用 Python 3.12（`>=3.12,<3.13`）和 uv 管理依赖，精确依赖版本由 `backend/uv.lock` 锁定。先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv；macOS 已有 Homebrew 时可执行 `brew install uv`。仓库固定 Python 3.12 系列，补丁版本不限定。
@@ -49,6 +51,18 @@ uv lock --check
 忘记密码专项运行 `uv run pytest tests/test_password_reset.py`，覆盖泛化响应、投递失败时作废验证码、注册与重置验证码用途隔离、尝试次数上限、全部会话撤销、业务历史保留和请求字段校验；安装 local-db 组并加 `--local-postgres` 可验证同一验证码并发重置最多一次成功，以及并发申请的冷却和窗口限额。迁移 `0017_email_code_purpose` 为 `email_verification_codes` 增加 `purpose` 列并按用途建立索引，本地开发入口自动升级；已有验证码默认视为注册用途，降级会移除该列与索引。契约见[忘记密码 API](app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，页面步骤见[前端账户认证](../frontend/src/api/README.md#账户认证)。
 
 进程停止检查捕获运行中的 PostgreSQL 进程对象，在退出数据库上下文后最多等待 10 秒，确认进程退出且 `postmaster.pid` 已清除；避免 `pg_ctl` 返回与操作系统回收进程之间的短暂时差造成偶发失败。超时仍使测试失败，不通过跳过停止检查或自动重试整个测试掩盖进程残留。
+
+## 认证限流配置与排错
+
+登录和修改密码启用数据库共享准入及失败冷却；规则、状态码和验证码边界以[账户契约](app/api/accounts/API.md#登录失败与认证准入保护)为准。阈值固定在 `app/services/accounts/throttle.py`，本期没有新增密钥、依赖或可关闭保护的环境开关；修改阈值需同步契约和测试。来源窗口计入成功及测试入口，共享校园出口可能共同触发来源限制，客户端显示等待时间，不能靠清理账号状态绕过。
+
+迁移先执行 `uv run alembic upgrade head`：`0018_merge_account_profile` 合流头像与密码重置分支，`0019_auth_attempts` 建立限流桶。独立数据库必须在启动新API前升级；本地开发入口自动升级。降级0019会清除限流历史，需协调停止新API；不能作为日常解除冷却的操作。
+
+代理后运行时只信任已知入口。当前后端监听127.0.0.1，公网Nginx经SSH隧道转发并追加真实来源，Uvicorn的默认可信代理为127.0.0.1；明确配置时使用 `--forwarded-allow-ips 127.0.0.1` 或精确的 `FORWARDED_ALLOW_IPS`，不要设为 `*`，不要直接暴露后端端口。新增代理链时核对入口地址、转发头覆盖/追加规则和受保护的后端监听，再配置可信列表。应用不能修复过度信任的服务器配置；未经信任的客户端转发头不作为来源。
+
+429按 `Retry-After` 等待，拒绝期间重复请求不延长账号冷却；成功不清除共享来源预算。503先核对迁移及数据库可用性，不关闭保护来排错。计数键只存摘要和时间，排查不输出密码、令牌或完整请求体。旧桶随认证请求有界清理，低流量时可能保留超过24小时；需要严格保留期限时由维护者安排数据库维护，不以重新注册或删除桶作为日常解锁。
+
+隔离验证：`uv run pytest tests/test_auth_throttle.py tests/test_password_change.py tests/test_password_reset.py tests/test_migrations.py --local-postgres`，需安装local-db依赖组。并发测试仅面向临时数据库和合成账号；检查限额前置、两独立API/连接池一致、可信/非可信代理、存储失败关闭、成功恢复及两类密码流程不互相清空计数。不要对共享用户或线上入口进行压测。
 
 ## 日历与活动变更联调
 
@@ -149,7 +163,7 @@ curl -i http://127.0.0.1:8000/health/ready
 
 存活检查不访问数据库；就绪检查执行 `SELECT 1`，仅验证连接，不验证业务表或迁移状态。响应和失败行为见[健康检查契约](app/api/health/API.md#健康检查)。新的[预览部署启动器](../deploy/README.md#预览数据库与启动门禁)在 API 启动前还执行迁移和业务表校验，发布同时要求 hello 及就绪检查通过；服务器控制程序升级与实际启用状态见[部署入口](../docs/deployment.md#当前实施状态)。
 
-已提供 `migrations/`、Alembic 环境和信息、账户及 Agent 迁移。标准 Uvicorn 入口连接的独立数据库需要设置 `DATABASE_URL` 后，在 backend 目录手动执行 `uv run alembic upgrade head` 和 `uv run alembic current`；开发入口只对自动管理的本地库执行升级。预览部署的自动迁移仅针对其按 SHA 隔离的测试库，不迁移外部或正式库。账户降级会删除用户、验证码与会话数据，Agent 初始迁移降级会删除对话；执行前先备份并核对目标库。
+已提供 `migrations/`、Alembic 环境和信息、账户及 Agent 迁移。 `0018_merge_account_profile` 合流密码重置与头像两个 `0017` 分支，仅连接迁移历史，不重复改表；从任一分支执行 `upgrade head` 即可，无需手动 `stamp`。标准 Uvicorn 入口连接的独立数据库需要设置 `DATABASE_URL` 后，在 backend 目录手动执行 `uv run alembic upgrade head` 和 `uv run alembic current`；开发入口只对自动管理的本地库执行升级。预览部署的自动迁移仅针对其按 SHA 隔离的测试库，不迁移外部或正式库。账户降级会删除用户、验证码与会话数据，Agent 初始迁移降级会删除对话；执行前先备份并核对目标库。
 
 账号接口还需要在后端进程环境设置 `SMTP_HOST`、`SMTP_PORT`、`SMTP_FROM`；需要认证时设置 `SMTP_USERNAME`、`SMTP_PASSWORD`。默认端口 587 使用 STARTTLS，端口 465 使用 SMTP SSL。SMTP 密码只由部署密钥配置注入，不写入仓库、前端变量或日志。共享/部署数据库须先执行 `uv run alembic upgrade head` 并检查 `uv run alembic current`，再启用账号 API；SMTP 配置不自动注入；预览数据库自动迁移的实现与服务器启用步骤见[部署说明](../deploy/README.md#预览数据库与启动门禁)。缺少 SMTP 配置时验证码发送返回 503。
 
@@ -254,7 +268,7 @@ Agent 路由位于 `app/api/agent/`，会话和模型服务位于 `app/services/
 
 ## 用户反馈维护
 
-用户端在“我的 → 帮助与反馈”通过 [`POST /feedback`](app/api/feedback/API.md)提交真实反馈，获得编号。新迁移 `0011_user_feedback` 新建 `user_feedback` 与 `feedback_events`，本地自动数据库入口沿用自动升级；独立数据库先配置 `DATABASE_URL` 并执行 `uv run alembic upgrade head`。无需新增依赖、SMTP 或模型配置。降级会删除全部反馈和处理记录，不能靠重新升级恢复，操作前核对目标并备份。
+用户端在“我的 → 帮助与反馈”通过 [`POST /feedback`](app/api/feedback/API.md)提交真实反馈，获得编号，并通过本人列表/详情查询公开进度。新迁移 `0011_user_feedback` 新建 `user_feedback` 与 `feedback_events`，本地自动数据库入口沿用自动升级；独立数据库先配置 `DATABASE_URL` 并执行 `uv run alembic upgrade head`。无需新增依赖、SMTP 或模型配置。降级会删除全部反馈和处理记录，不能靠重新升级恢复，操作前核对目标并备份。
 
 **首期维护入口仅为服务器命令行，没有管理网页、管理员角色或管理 HTTP API，也不自动通知用户处理结果。** 提 PR 时需明确标注这一现状，后续便利维护入口另行开发。仅可信、持有目标数据库权限的维护者执行命令；`--actor` 记录维护者标识，用于审计，不是身份认证。不要将数据库访问权限或此命令包装成普通用户可调用的公网接口。
 
@@ -266,7 +280,7 @@ uv run --locked python -m app.services.feedback list --user-id <账户UUID> --si
 uv run --locked python -m app.services.feedback show <反馈UUID>
 uv run --locked python -m app.services.feedback set-status <反馈UUID> processing --version 1 --actor '<维护者标识>' --reason '正在复现问题'
 uv run --locked python -m app.services.feedback show <反馈UUID>
-uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved --version 2 --actor '<维护者标识>' --reason '已在对应版本验证修复'
+uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved --version 2 --actor '<维护者标识>' --reason '已在对应版本验证修复' --public-note '问题已修复，请更新应用后重试'
 ```
 
 `list` 按提交时间、编号倒序，默认 20 条、上限 100，支持 `--offset`、`--before`（不含该时刻）与 `--since`（含该时刻），时间必须带时区；只输出编号、账户 UUID、时间、状态、版本，不输出邮箱和正文。`show` 才输出正文与处理记录。输出为 JSON，会转义不可信内容中的控制字符及非 ASCII 字符，避免终端控制序列执行；可在安全的 JSON 查看器中查看中文，不要用 shell 执行输出。
@@ -275,7 +289,9 @@ uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved
 
 反馈及处理记录一直保留到用户注销，注销事务中全部删除；退出登录不会清除。备份生命周期由部署环境管理，应用删除不等于已清理外部备份。新分支的公开数据快照默认不复制这两张私人表的数据；同分支完整迁移与现有备份沿用部署约定。
 
-验证命令：`uv run pytest tests/test_feedback.py tests/test_migrations.py`；安装 local-db 组后加 `--local-postgres`，在独立临时 PostgreSQL 检查并发重试、账户限流及处理版本冲突。前端失败、重试与账号切换步骤见[反馈页面验收](../frontend/src/pages/more/README.md#用户反馈提交与验收)。浏览器替身、真实数据库联调、Android 和目标服务器部署需分别记录实际结果。
+公开进度字段与内部备注必须分开：只有 `--public-note` 明确填写的文本才对本人可见，不把 `--reason` 或 `--actor` 粘贴为公开说明。状态变化且未提供新说明会清空旧说明；只改说明时重复指定当前状态，仍须使用最新版本及内部审计原因。`--public-note=` 可显式清空；相同状态/说明不重复记审计。用户不读完整处理记录，维护CLI继续保留内部详情；#123后续复用同一服务。旧资料升级 `0020_feedback_history` 后公开说明和更新时间为null，不从历史内部备注回填；降级会丢失新增公开字段，旧正文和审计仍保留。
+
+验证命令：`uv run pytest tests/test_feedback.py tests/test_feedback_history.py tests/test_migrations.py`；安装 local-db 组后加 `--local-postgres`，在独立临时 PostgreSQL 检查并发重试、账户限流及处理版本冲突。前端失败、重试与账号切换步骤见[反馈页面验收](../frontend/src/pages/more/README.md#用户反馈提交与验收)。浏览器替身、真实数据库联调、Android 和目标服务器部署需分别记录实际结果。
 
 ## Agent 长期历史联调
 

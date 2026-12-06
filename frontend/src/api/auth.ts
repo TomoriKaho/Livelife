@@ -66,6 +66,14 @@ export function clearSession(): void {
   invalidateIdentity();
 }
 
+export class AuthRateLimitError extends Error {
+  readonly retryAfter: number;
+  constructor(seconds: number) {
+    super(`认证尝试过于频繁，请在 ${seconds} 秒后重试。`);
+    this.retryAfter = seconds;
+  }
+}
+
 async function request<T>(
   path: string,
   body?: unknown,
@@ -101,6 +109,11 @@ async function request<T>(
     || (previewState.config.backend_mode !== 'staging' && responseSha !== previewState.config.backend_sha)
   )) {
     throw new Error('响应后端版本与测试配置不符，请刷新配置并检查部署状态。');
+  }
+  if (response.status === 429) {
+    const value = response.headers.get('Retry-After') || '';
+    const seconds = /^\d+$/.test(value) ? Math.min(900, Math.max(1, Number(value))) : 60;
+    throw new AuthRateLimitError(seconds);
   }
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => null);
