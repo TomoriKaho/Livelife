@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import campus from '../../assets/maps/campus.json';
 import { center, constrainToBoundary } from './geometry.mjs';
 import { accuracyRadius, buildingsAtDeviceLocation } from './device-location.mjs';
-import { buildingIndoor, floorGeometryCount, sceneRooms, indoorDisplayGroup } from './indoor';
+import { buildingIndoor, floorGeometryCount, sceneRooms, indoorDisplayGroup, indoorFootprint } from './indoor';
 import { initialView } from './view.mjs';
 import { mapPalette } from './map-palette.mjs';
 import { createBuilding, profileFor, footprintShape, extrudeFootprint } from './architecture.mjs';
@@ -362,7 +362,7 @@ onMounted(async () => {
     }
     const roads = new THREE.BufferGeometry(); roads.setAttribute('position', new THREE.Float32BufferAttribute(roadVertices, 3)); roads.computeVertexNormals();
     const roadMesh = new THREE.Mesh(roads, pencilMaterial({ color: mapPalette.road, side: THREE.DoubleSide, scale: .5 })); roadMesh.receiveShadow = true; scene.add(roadMesh);
-    buildings = campus.buildings;
+    buildings = campus.buildings.map(indoorFootprint);
     storeysWorker = createStoreysWorker();
     for (const b of buildings) {
       const mesh = createBuilding(b); scene.add(mesh);

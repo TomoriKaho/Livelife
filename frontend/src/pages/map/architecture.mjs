@@ -139,11 +139,11 @@ export function createRoof(b, p = profileFor(b)) {
     }
     mesh(group, buffer(vertices), p.wall, 0, { side: THREE.DoubleSide });
     const c = center(b.points);
-    if (insideFootprint(c, b)) {
-      const size = Math.min(7, Math.sqrt(Math.abs((bounds(b.points).maxX - bounds(b.points).minX) * (bounds(b.points).maxZ - bounds(b.points).minZ))) / 8);
+    const size = Math.min(7, Math.sqrt(Math.abs((bounds(b.points).maxX - bounds(b.points).minX) * (bounds(b.points).maxZ - bounds(b.points).minZ))) / 8);
+    if (insideFootprint(c, b) && [-1, 1].every(x => [-1, 1].every(z => insideFootprint([c[0] + x * size / 2, c[1] + z * size * .35], b)))) {
       const plant = mesh(group, new THREE.BoxGeometry(size, 1.5, size * .7), '#a0a7a0', 1.2); plant.position.x = c[0]; plant.position.z = c[1];
     }
-    if (p.style === 'science') {
+    if (p.style === 'science' && !b.holes?.length) {
       const { minX, maxX, minZ, maxZ } = bounds(b.points), middle = (minX + maxX) / 2;
       for (const side of [-1, 1]) {
         // 左右平屋檐稍抬高，中部低屋顶，表达理教玻璃入口两翼的体量。

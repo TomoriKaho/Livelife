@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount, sceneRooms, indoorDisplayGroup } from '../src/pages/map/indoor.ts';
+import { buildingIndoor, resolveIndoorLocation, indoorSources, floorGeometryCount, sceneRooms, indoorDisplayGroup, indoorFootprint } from '../src/pages/map/indoor.ts';
 import { insideFootprint } from '../src/pages/map/rings.mjs';
 import { ShapeUtils, Vector2 } from 'three';
 
@@ -116,7 +116,7 @@ test('room positions match curated aliases only, never infer a floor from room d
 });
 
 test('unverified building has no pretend floors; external appearance profiles cannot opt in', () => {
-  assert.equal(buildingIndoor({ id: '444991872', levels: 4 }).floors.length, 0);
+  assert.equal(buildingIndoor({ id: 'unverified' }).floors.length, 0);
   assert.equal(buildingIndoor({ id: 'unknown' }).detail, 'building');
   for (const levels of [-1, 0, 1.5, 100000, NaN]) assert.equal(buildingIndoor({ id: 'unknown', levels }).floors.length, 0);
   const reported = { id: 'reported', levels: 3 };
@@ -251,4 +251,46 @@ test('fourth teaching only models the photographed 3F–5F wing and isolates dup
   }
   assert.equal(resolveIndoorLocation(fourth, { room: '201' }).room, undefined);
   assert.equal(resolveIndoorLocation(third, { room: '311' }).room, undefined);
+});
+
+
+test('science teaching photographs establish four floors and 62 numbered spaces without the adjacent building', () => {
+  const raw = campus.buildings.find(building => building.id === '444991872');
+  const building = indoorFootprint(raw), interior = buildingIndoor(building);
+  assert.equal(floorGeometryCount(interior), 4);
+  assert.deepEqual(interior.floors.map(floor => floor.rooms.length), [9,17,18,18]);
+  const expected = [[102,103,104,105,106,107,108,109,111], Array.from({length:17},(_,i)=>201+i), Array.from({length:18},(_,i)=>301+i), Array.from({length:18},(_,i)=>402+i)];
+  assert.equal(raw.holes.length, 0);
+  assert.equal(building.holes.length, 1);
+  assert.deepEqual(indoorFootprint(building).holes, building.holes);
+  const [source] = indoorSources(interior);
+  assert.equal(source.images.length, 5);
+  assert.ok(source.images.every(image => /^[a-f0-9]{64}$/.test(image.imageSha256)));
+  for (const [index, floor] of interior.floors.entries()) {
+    assert.deepEqual(floor.rooms.map(room => room.label), expected[index].map(String));
+    assert.equal(floor.plan.georeferenced, false);
+    const rooms = sceneRooms(raw, floor.level);
+    assert.deepEqual(rooms.map(room => room.id), floor.rooms.map(room => room.id));
+    for (const room of floor.rooms) {
+      assert.equal(resolveIndoorLocation(raw, { room: room.label }).room.id, room.id);
+      assert.equal(resolveIndoorLocation(raw, { room: room.label, floor: `${floor.level===4?1:4}F` }).status, 'conflict');
+    }
+    for (const room of rooms) {
+      const triangles = ShapeUtils.triangulateShape(room.polygon.map(([x,y]) => new Vector2(x,y)), []);
+      for (const triangle of triangles) {
+        const centroid = [0,1].map(axis => triangle.reduce((sum,i)=>sum+room.polygon[i][axis],0)/3);
+        assert.ok(insideFootprint(centroid, building), `${room.label} crosses the courtyard`);
+      }
+    }
+  }
+  assert.equal(interior.floors.flatMap(floor=>floor.rooms).filter(room=>room.kind==='classroom').length, 58);
+  for (const number of [104,105,205,217]) assert.equal(resolveIndoorLocation(raw,{room:String(number)}).room.kind,'room');
+  for (const number of [101,110,112,401,420,501]) assert.equal(resolveIndoorLocation(raw,{room:String(number)}).room,undefined);
+  assert.equal(resolveIndoorLocation(raw,{room:'201控制间'}).room,undefined);
+  assert.equal(resolveIndoorLocation({id:'adjacent-science-one'},{room:'301'}).room,undefined);
+  const room = code => resolveIndoorLocation(raw,{room:String(code)}).room;
+  assert.ok(room(107).polygon.length > 4 && room(109).polygon.length > 4 && room(207).polygon.length > 4 && room(410).polygon.length > 4);
+  assert.ok(room(216).labelPoint[0] < room(214).labelPoint[0]);
+  assert.ok(room(318).labelPoint[0] < room(312).labelPoint[0]);
+  assert.ok(room(419).labelPoint[0] < room(412).labelPoint[0]);
 });

@@ -19,6 +19,7 @@ export interface IndoorBuilding {
   sourceIds: string[]; floors: IndoorFloor[]; floorsComplete?: boolean;
   roomTerm?: string;
   connectedBuildings?: { buildingId: string; label: string }[];
+  sceneCourtyards?: number[][][];
 }
 
 // Only explicitly documented, reciprocal building links form a display group.
@@ -28,6 +29,19 @@ export function indoorDisplayGroup(building: Building) {
     .map(link => link.buildingId)];
 }
 type Building = { id: string; levels?: number | null };
+type FootprintBuilding = Building & { points: number[][]; holes?: number[][][] };
+
+// Curated diagram openings are display geometry, never edits to the OSM snapshot.
+export function indoorFootprint<T extends FootprintBuilding>(building: T): T {
+  const courtyards = buildingIndoor(building).sceneCourtyards;
+  if (!courtyards?.length) return building;
+  const holes = [...(building.holes || [])];
+  for (const ring of courtyards) {
+    if (ring.length < 4 || !ring.every(point => point.length === 2 && point.every(Number.isFinite) && insideFootprint(point, { points: building.points }))) continue;
+    if (!holes.some(hole => JSON.stringify(hole) === JSON.stringify(ring))) holes.push(ring.map(point => [...point]));
+  }
+  return { ...building, holes };
+}
 const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
 
 // External geometry profiles and demo venues do not establish real floor identities.
@@ -89,6 +103,7 @@ export function floorGeometryCount(interior: IndoorBuilding) {
 }
 
 export function sceneRooms(building: Building & { points: number[][]; holes?: number[][][] }, level: number) {
+  building = indoorFootprint(building);
   const floor = buildingIndoor(building).floors.find(item => item.level === level);
   const projection = floor?.sceneProjection;
   if (!floor || !projection || !['illustrative', 'illustrative-grid'].includes(projection.kind) || projection.matrix.length !== 6 || !projection.matrix.every(Number.isFinite)) return [];

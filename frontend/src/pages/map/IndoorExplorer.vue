@@ -50,7 +50,7 @@ function labelSize(room: IndoorRoom) {
         <p v-if="densePlan" class="plan-note">可左右滑动参考图，或用下方列表选择{{ roomTerm }}。</p>
         <div class="indoor-plan-scroll" :class="{ dense: densePlan }" :style="{ '--plan-min-width': `${activeFloor.plan.displayMinWidth || 850}px` }" tabindex="0" :aria-label="`${activeFloor.label}${roomTerm}参考图滚动区域`">
         <svg class="indoor-plan" :viewBox="activeFloor.plan.viewBox.join(' ')" role="group" :aria-label="`${activeFloor.label}${roomTerm}位置参考图`">
-          <g v-for="(feature, index) in activeFloor.features" :key="`feature-${index}`" class="plan-feature" aria-hidden="true">
+          <g v-for="(feature, index) in activeFloor.features" :key="`feature-${index}`" class="plan-feature" :class="feature.kind" aria-hidden="true">
             <polygon :points="feature.polygon.map(point => point.join(',')).join(' ')" />
             <text :x="feature.labelPoint[0]" :y="feature.labelPoint[1]">{{ feature.label }}</text>
           </g>
@@ -98,6 +98,7 @@ function labelSize(room: IndoorRoom) {
 .indoor-plan .plan-feature { pointer-events: none; cursor: default; }
 .indoor-plan .plan-feature polygon { fill: #e2e8e8; stroke: #8b999e; stroke-width: 1; }
 .indoor-plan .plan-feature text { font-size: 18px; fill: #526574; }
+.indoor-plan .courtyard polygon { fill: #e5eddc; stroke-dasharray: 5 4; }
 .indoor-plan .occupied polygon { fill: #a9d7e4; }
 .indoor-plan .chosen polygon, .indoor-plan g:focus-visible polygon { fill: #92cda8; stroke: #20304b; stroke-width: 5; }
 .plan-note, .indoor-sources { color: #63737b; font-size: 11px; }

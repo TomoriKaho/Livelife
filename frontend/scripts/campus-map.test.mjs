@@ -10,7 +10,7 @@ import { createBuilding, extrudeFootprint, profileFor } from '../src/pages/map/a
 import { treeLayout } from '../src/pages/map/landscape.mjs';
 import * as THREE from 'three';
 import { prepareStoreys, sliceGeometry, transitionModel, animateModel, storeysInput, buildStoreysData, applyStoreysData, storeysBuffers } from '../src/pages/map/storeys.mjs';
-import { buildingIndoor, floorGeometryCount } from '../src/pages/map/indoor.ts';
+import { buildingIndoor, floorGeometryCount, indoorFootprint } from '../src/pages/map/indoor.ts';
 const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
 test('多面建筑拼接反向成员并保留开放折线失败状态', () => {
   const segments = [[[0, 0], [10, 0]], [[0, 10], [10, 10]], [[10, 0], [10, 10]], [[0, 10], [0, 0]]];
@@ -250,4 +250,31 @@ test('Worker 楼层缓冲区往返保留庭院、颜色、勾线及原屋顶，�
     }
     for (const group of [model, reference]) group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
   }
+});
+
+
+test('science teaching display courtyard stays open in the roof, slab and sliced floors without altering OSM', () => {
+  const raw = campus.buildings.find(building => building.id === '444991872');
+  const building = indoorFootprint(raw), model = createBuilding(building);
+  const hole = building.holes[0];
+  assert.equal(raw.holes.length, 0);
+  const slab = extrudeFootprint(building, .35);
+  const check = (geometry, matrix = new THREE.Matrix4()) => {
+    const p = geometry.attributes.position;
+    const count = geometry.index?.count || p.count;
+    for (let i = 0; i < count; i += 3) {
+      const points = [0,1,2].map(k => new THREE.Vector3().fromBufferAttribute(p, geometry.index ? geometry.index.getX(i+k) : i+k).applyMatrix4(matrix));
+      if (Math.max(...points.map(point=>point.y))-Math.min(...points.map(point=>point.y)) > .001) continue;
+      const c = [points.reduce((sum,p)=>sum+p.x,0)/3,points.reduce((sum,p)=>sum+p.z,0)/3];
+      assert.ok(!contains(c,hole), 'horizontal face must not cover the courtyard');
+    }
+  };
+  check(slab); slab.dispose();
+  prepareStoreys(model, building, 4);
+  model.updateMatrixWorld(true);
+  const roof = model.userData.parts.find(part => part.userData.role === 'roof');
+  roof.traverse(object => { if (object.isMesh) check(object.geometry, object.matrixWorld); });
+  assert.equal(model.userData.storeys.length,4);
+  for (const level of model.userData.storeys) check(level.userData.shell.geometry);
+  model.traverse(object => { object.geometry?.dispose(); if (object.material) (Array.isArray(object.material)?object.material:[object.material]).forEach(material=>material.dispose()); });
 });
