@@ -37,6 +37,8 @@
 
 客户端校验失败不新增服务端错误码。自动行为测试与运行条件见[前端检查](../../README.md#构建预览与检查)，真实请求及断网重试按[测试入口](../../../docs/testing.md#网页与接口)验收。
 
+认证请求遇到429会抛出 `AuthRateLimitError`，从整数 `Retry-After` 读取等待秒数（无效头回退60秒，最多900秒），保留现有会话。登录表单显示按截止时间计算的倒计时并暂时禁止再次提交，切到找回密码仍可使用，返回登录不会清零倒计时；刷新页面不解除服务端限制。修改密码显示同一等待提示。规则与来源配置见[账户契约](../../../backend/app/api/accounts/API.md#登录失败与认证准入保护)。执行 `node --test scripts/auth-throttle.test.mjs` 验证响应解析、边界及会话保留；独立 Vite 引导页可执行 `await (await import('/scripts/auth-throttle.browser.mjs')).verifyLoginCooldown()` 验证倒计时、重复提交、找回入口和模式切换，使用合成输入及替身429。真实服务/浏览器/Android结果需分别记录。
+
 ## 个人资料请求
 
 [profile.ts](profile.ts) 维护 `/profile/interests`、`/profile/me` 的读取与更新，服务端契约见[个人资料 API](../../../backend/app/api/profile/API.md)。

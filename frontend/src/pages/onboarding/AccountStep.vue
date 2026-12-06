@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { login as loginAccount, register as registerAccount, resetPassword, sendEmailCode, sendPasswordResetCode } from '../../api/auth';
+import { AuthRateLimitError, login as loginAccount, register as registerAccount, resetPassword, sendEmailCode, sendPasswordResetCode } from '../../api/auth';
 import AppIcon from '../../components/AppIcon.vue';
 import BalloonArt from './BalloonArt.vue';
 import OnboardingIcon from './OnboardingIcon.vue';
@@ -23,11 +23,22 @@ const sendingCode = ref(false);
 const error = ref('');
 const notice = ref('');
 const codeCooldown = ref(0);
+const loginCooldown = ref(0);
+let loginTimer;
+function coolLogin(seconds) {
+  clearInterval(loginTimer);
+  const until = Date.now() + seconds * 1000;
+  loginCooldown.value = seconds;
+  loginTimer = setInterval(() => {
+    loginCooldown.value = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+    if (!loginCooldown.value) clearInterval(loginTimer);
+  }, 250);
+}
 const needsCode = computed(() => mode.value !== 'login');
 const isReset = computed(() => mode.value === 'reset');
 let cooldownTimer;
 let generation = 0;
-onBeforeUnmount(() => { generation++; clearInterval(cooldownTimer); });
+onBeforeUnmount(() => { generation++; clearInterval(cooldownTimer); clearInterval(loginTimer); });
 watch(mode, () => {
   generation++; password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
   showPassword.value = false; showConfirm.value = false;
@@ -59,7 +70,7 @@ async function requestCode() {
 }
 
 async function submit() {
-  if (busy.value || sendingCode.value) return;
+  if (busy.value || sendingCode.value || (mode.value === 'login' && loginCooldown.value)) return;
   const current = generation;
   error.value = ''; notice.value = '';
   if (needsCode.value && password.value !== confirmPassword.value) {
@@ -83,7 +94,11 @@ async function submit() {
     password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
     emit('login', { registered: mode.value === 'register' });
   } catch (cause) {
-    if (current === generation) error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
+    if (current === generation) {
+      if (mode.value === 'login' && cause instanceof AuthRateLimitError) {
+        coolLogin(cause.retryAfter); error.value = '登录尝试过于频繁，请等待倒计时结束后重试。';
+      } else error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
+    }
   } finally { busy.value = false; }
 }
 </script>
@@ -179,7 +194,8 @@ async function submit() {
 
     <p v-if="error" class="form-message error" role="alert">{{ error }}</p>
     <p v-if="notice" class="form-message" role="status">{{ notice }}</p>
-    <button v-sketch class="enter sketch pencil-fill" data-pencil="yellow" type="submit" :disabled="busy || sendingCode">
+    <p v-if="mode === 'login' && loginCooldown" class="form-message" role="status">{{ loginCooldown }} 秒后可重试；也可以使用忘记密码。</p>
+    <button v-sketch class="enter sketch pencil-fill" data-pencil="yellow" type="submit" :disabled="busy || sendingCode || (mode === 'login' && loginCooldown > 0)">
       {{ busy ? '请稍候…' : mode === 'login' ? '登录并进入' : isReset ? '重置密码' : '验证邮箱并注册' }} <AppIcon class="forward" name="chevron" />
     </button>
   </form>
