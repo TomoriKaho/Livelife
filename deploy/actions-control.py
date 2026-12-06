@@ -348,19 +348,26 @@ class Controller(AndroidActions, RemoteActions, WebActions):
 
     def lifecycle_completed(self, notification):
         run = self.github.call(f"/repos/{self.repo}/actions/runs/{int(notification['id'])}")
-        title = re.fullmatch(r"Preview PR ([1-9][0-9]*)", run.get("display_title", ""))
-        if (not title or run.get("name") != "PR preview notice"
+        if (run.get("name") != "PR preview notice"
                 or run.get("path") != ".github/workflows/pr-preview-notice.yml"
                 or run.get("event") != "pull_request" or run.get("conclusion") != "success"
                 or (run.get("repository") or {}).get("full_name") != self.repo
                 or (run.get("head_repository") or {}).get("full_name") != self.repo):
             return self.summary({"status": "skipped", "reason": "invalid lifecycle notification"})
 
-        # The title is only a lookup hint. Bind it to GitHub's run and current PR.
-        number = int(title[1])
         associated = run.get("pull_requests") or []
-        if associated and not any(p["number"] == number for p in associated):
-            return self.summary({"status": "skipped", "reason": "unrelated PR"})
+        if not associated:
+            # Closed runs can lack an association. Never guess among reused heads.
+            query = urllib.parse.urlencode({"head": self.repo.split("/")[0] + ":" + run["head_branch"],
+                                            "state": "all", "per_page": 100})
+            pulls = self.github.call(f"/repos/{self.repo}/pulls?{query}")
+            if len(pulls) < 100:
+                associated = [p for p in pulls if p["head"]["sha"] == run["head_sha"]
+                              and p["head"]["ref"] == run["head_branch"]
+                              and (p["head"].get("repo") or {}).get("full_name") == self.repo]
+        if len(associated) != 1:
+            return self.summary({"status": "skipped", "reason": "no unique PR for notification"})
+        number = associated[0]["number"]
         pr = self.pr(number)
         head = pr["head"]
         branch = head["ref"]

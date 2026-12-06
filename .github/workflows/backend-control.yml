@@ -46,9 +46,9 @@ jobs:
       (vars.LIVELIFE_BACKEND_ENABLED == 'true' || vars.LIVELIFE_FRONTEND_ENABLED == 'true' || vars.LIVELIFE_ANDROID_ENABLED == 'true') &&
       (github.event.workflow_run.name != 'PR preview notice' ||
        (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'))
-    # Coalesce notices for one PR. Each reads the live state when it starts.
+    # Coalesce notices for one source branch. Each reads live PR state.
     concurrency:
-      group: preview-control-${{ github.event.workflow_run.name == 'PR preview notice' && format('pr-{0}', github.event.workflow_run.display_title) || github.run_id }}
+      group: preview-control-${{ github.event.workflow_run.name == 'PR preview notice' && format('pr-{0}', github.event.workflow_run.head_branch) || github.run_id }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45

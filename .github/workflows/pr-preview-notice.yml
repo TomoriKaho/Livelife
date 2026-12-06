@@ -1,5 +1,5 @@
 name: PR preview notice
-run-name: Preview PR ${{ github.event.number }}
+run-name: PR preview notice
 
 on:
   pull_request:

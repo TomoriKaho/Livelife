@@ -17,7 +17,7 @@ class NoticeMetadata(Metadata):
         super().__init__()
         self.pull = {"number": 40, "state": "open", "head": {"repo": {"full_name": REPO}, "ref": "feature", "sha": B},
                      "base": {"repo": {"full_name": REPO}}}
-        self.run = {"id": 20, "name": "PR preview notice", "display_title": "Preview PR 40",
+        self.run = {"id": 20, "name": "PR preview notice", "display_title": "PR preview notice",
                     "path": ".github/workflows/pr-preview-notice.yml", "event": "pull_request",
                     "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO},
                     "head_sha": B, "head_branch": "feature", "conclusion": "success", "pull_requests": []}
@@ -60,7 +60,8 @@ class PreviewLifecycleTests(unittest.TestCase):
 
     def test_delayed_and_duplicate_notices_follow_current_state(self):
         build = self.publish()
-        self.notify(20)
+        with patch.dict(self.github.run, pull_requests=[{"number": 40}]):
+            self.notify(20)
         self.github.pull["state"] = "closed"
         self.registry.deploy("pr:40", B, 2001, b"backend")
         with patch.dict(os.environ, LIVELIFE_ANDROID_ENABLED="true"):
@@ -79,7 +80,7 @@ class PreviewLifecycleTests(unittest.TestCase):
     def test_unrelated_or_untrusted_notice_never_calls_registry(self):
         for changes in ({"repository": {"full_name": "other/repo"}}, {"head_repository": None},
                         {"path": ".github/workflows/other.yml"}, {"event": "push"}, {"conclusion": "failure"},
-                        {"head_sha": A}, {"head_branch": "main"}, {"pull_requests": [{"number": 41}]}):
+                        {"head_sha": A}, {"head_branch": "main"}, {"pull_requests": [{"number": 40}, {"number": 41}]}):
             with self.subTest(changes=changes), patch.dict(self.github.run, changes):
                 self.notify(20)
         with patch.dict(self.github.pull["head"], repo={"full_name": "fork/Livelife"}):
@@ -109,6 +110,7 @@ class PreviewLifecycleTests(unittest.TestCase):
         self.assertEqual(self.registry.web.lookup(self.key)["build_id"], build)
 
     def test_failed_pr_lookup_never_interpreted_as_close(self):
+        self.github.run["pull_requests"] = [{"number": 40}]
         self.c.pr = Mock(side_effect=OSError("GitHub unavailable"))
         with self.assertRaises(OSError):
             self.notify(20)
