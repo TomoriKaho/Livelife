@@ -383,3 +383,10 @@ uv 参数参考：[锁文件与导出教程](https://docs.astral.sh/uv/concepts/
 4. 检查新运行的真实权限、评论及 Actions 结果。若仍为 403，核对目标 PR 是否锁定、实际 token 权限与仓库/组织策略，保留运行链接；不把用户个人 token 的成功当成 `GITHUB_TOKEN` 已修复。
 
 参考：[GitHub 工作流权限](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)、[PR/Issue 评论接口](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment)、[重跑工作流](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)。
+
+
+### 推荐与应用内通知 worker
+
+新增推荐/通知能力需先升级对应分支数据库至 `0015_personalization`，部署匹配的API与前端。在该分支release/backend目录，使用与API相同的虚拟环境、分支 DATABASE_URL、AGENT_LLM_* 和受信配置启动独立 `python -m app.services.recommendations.worker --interval 60 --limit 20` 进程；先 `--once` 检查合成资料的分类与本人通知。现有 Supervisor 可按已有后端程序模式新增独立程序，需维护者明确启用，不能据本地CLI存在认定线上已部署。不得将正式凭证交给未可信分支，也不修改其他项目服务。
+
+模型与额度规则见[后端说明](../backend/README.md#个性化推荐与本地提醒)。worker与#101共享执行租约和额度；多实例依靠库内门禁及通知唯一键避免重复，不在API进程中启动常驻循环。需要监控退出、模型不可用、额度/速率限制和分类积压；永久证据错误保留诊断并回退，暂时错误按冷却与尝试限制重试。没有新增Redis/Celery、远程推送供应商或设备令牌。API/worker需同版本发布；回滚前保留兼容数据备份，Android新增插件须重打包。实际启用状态在部署入口记录，当前仓库变更不代表共享环境已启用。

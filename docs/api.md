@@ -14,6 +14,9 @@
 | 健康检查 | [健康检查 API](../backend/app/api/health/API.md) | 进程存活及数据库就绪检查 |
 | 公开内容与活动 | [内容 API](../backend/app/api/content_feed/API.md) | 文章列表、匿名公开活动详情与可见范围、日历日期窗口及变更依据；读取不调用模型 |
 | 个人资料 | [个人资料 API](../backend/app/api/profile/API.md) | 兴趣标签目录、当前用户资料读取与更新 |
+| 账号偏好 | [偏好 API](../backend/app/api/preferences/API.md) | 自述身份、数据使用选择、首次引导与提醒设置 |
+| 校园推荐 | [推荐 API](../backend/app/api/recommendations/API.md) | 有效公开内容、原文兴趣证据与确定性筛选；模型失败回退 |
+| 应用内通知与本地提醒 | [通知 API](../backend/app/api/notifications/API.md) | 本人消息、已读及 Android 本地计划；本期无远程系统推送 |
 | 活动收藏 | [活动收藏 API](../backend/app/api/favorites/API.md) | 账号级幂等收藏、分页、时间分类及不可用快照 |
 | 用户反馈 | [用户反馈 API](../backend/app/api/feedback/API.md) | 登录提交、幂等回执及账户限流；首期维护仅通过服务器 CLI |
 | 地图活动 | [地图活动查询 API](../backend/app/api/locations/API.md) | 信息系统统一完成地点关联、时间/关键词/半径筛选，返回地图结构化结果 |

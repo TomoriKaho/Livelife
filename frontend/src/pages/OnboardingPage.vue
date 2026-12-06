@@ -15,75 +15,32 @@ export const pageMeta = {
 </script>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue';
+import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import AppIcon from '../components/AppIcon.vue';
-import OnboardingHeader from './onboarding/OnboardingHeader.vue';
 import AccountStep from './onboarding/AccountStep.vue';
-import PermissionStep from './onboarding/PermissionStep.vue';
-import InterestStep from './onboarding/InterestStep.vue';
-
-const router = useRouter();
-const step = ref(0);
-const accountMode = ref('login');
-const body = ref(null);
-const locationAllowed = ref(false);
-const noticeAllowed = ref(false);
-const gender = ref('private');
-const selectedInterests = ref(['ai', 'film', 'club', 'volunteer']);
-
-const primaryLabel = { 1: '下一步', 2: '开启校园生活' };
-const motion = ref('slide-left');
-const sliding = ref(false);
-
-function leave() { router.push('/map'); }
-function showStep(next) {
-  if (sliding.value || next === step.value) return;
-  motion.value = next > step.value ? 'slide-left' : 'slide-right';
-  sliding.value = true;
-  step.value = next;
+import PersonalizationSettings from './more/PersonalizationSettings.vue';
+import { refreshPreferences } from '../state/preferences';
+const router = useRouter(), step = ref(0), accountMode = ref('login'), flowError = ref('');
+async function onLogin(result) {
+  flowError.value = '';
+  if (result?.registered) { step.value = 1; return; }
+  const prefs = await refreshPreferences();
+  if (prefs && !prefs.onboarding_completed) step.value = 1;
+  else { if (!prefs) flowError.value = '暂时无法读取引导状态，可在“我的”中补充偏好。'; void router.replace('/map'); }
 }
-function onPrimary() {
-  if (step.value === 1) showStep(2);
-  else leave();
-}
-function onLogin() {
-  if (!sliding.value) leave();
-}
-
-watch(step, async () => {
-  await nextTick();
-  if (body.value) body.value.scrollTop = 0;
-  document.getElementById('onboarding-title')?.focus({ preventScroll: true });
-});
+function finish() { void router.replace('/map'); }
 </script>
 
 <template>
   <div class="onboarding">
-    <Transition name="mast">
-      <OnboardingHeader v-if="step > 0" class="onboarding-mast" :step="step" />
-    </Transition>
-    <div ref="body" class="onboarding-body">
-      <Transition :name="motion" @after-leave="sliding = false">
-        <div :key="step" class="step-pane" :class="{ 'has-chrome': step > 0 }">
-          <AccountStep v-if="step === 0" v-model:mode="accountMode" @login="onLogin" />
-          <PermissionStep v-else-if="step === 1" v-model:location-allowed="locationAllowed" v-model:notice-allowed="noticeAllowed" />
-          <InterestStep v-else v-model:gender="gender" v-model:selected="selectedInterests" />
-        </div>
-      </Transition>
+    <div class="onboarding-body">
+      <AccountStep v-if="step === 0" v-model:mode="accountMode" @login="onLogin" />
+      <section v-else class="first-preferences"><h1 id="onboarding-title" tabindex="-1">让校园生活更合你心意</h1>
+        <p>选择可以跳过，也能以后在“我的”中修改。权限不会因完成引导而自动授权。</p>
+        <PersonalizationSettings section="interests" onboarding @saved="finish" />
+      </section>
+      <p v-if="flowError" role="alert">{{ flowError }}</p>
     </div>
-    <Transition name="dock">
-      <div v-if="step > 0" class="onboarding-actions" :class="{ 'is-sliding': sliding }">
-        <button class="back-step" type="button" @click="showStep(step - 1)">
-          <AppIcon name="back" /> 返回上一步
-        </button>
-        <button v-sketch class="primary sketch pencil-fill" data-pencil="yellow" type="button" @click="onPrimary">
-          {{ primaryLabel[step] }} <AppIcon class="forward" name="chevron" />
-        </button>
-        <button v-if="step === 2" class="skip" type="button" @click="leave">暂时跳过</button>
-        <span v-else class="skip-spacer" aria-hidden="true"></span>
-      </div>
-    </Transition>
   </div>
 </template>
 

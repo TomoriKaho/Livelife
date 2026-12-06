@@ -16,12 +16,13 @@ import ElasticList from './agent/ElasticList.vue';
 import FavoritesList from './more/FavoritesList.vue';
 import FeedbackForm from './more/FeedbackForm.vue';
 import { favorites } from '../state/favorites';
-import { interests, genders } from './onboarding/options.js';
+import { interests } from './onboarding/options.js';
+import { preferenceState, refreshPreferences, identityOptions } from '../state/preferences';
+import PersonalizationSettings from './more/PersonalizationSettings.vue';
 import OnboardingIcon from './onboarding/OnboardingIcon.vue';
 import ProfileAvatar from './more/ProfileAvatar.vue';
 import MoreIcon from './more/MoreIcon.vue';
 import PreferenceSwitch from './more/PreferenceSwitch.vue';
-import InterestPreferences from './more/InterestPreferences.vue';
 import { initialProfile, initialInterests, menuItems, titles } from './more/demo.js';
 import { authState, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
 
@@ -39,9 +40,10 @@ const canEditProfile = computed(() => !hasSession.value || (profileLoaded.value 
 const profile = reactive({ ...initialProfile }), profileDraft = reactive({ ...initialProfile });
 const selectedInterests = ref([...initialInterests]);
 const pickedInterests = computed(() => interests.filter(item => selectedInterests.value.includes(item.id)));
-const prefs = reactive({ personalized: true, reminders: true, recommendations: false, useIdentity: true, useInterests: true, quiet: false });
+const prefs = computed(() => preferenceState.value);
+const identityLabel = computed(() => identityOptions.find(item => item.id === preferenceState.value.identity)?.label || '暂不填写');
+onMounted(() => { void refreshPreferences(); });
 const locationStatus = computed(() => ({ disabled: '应用定位已关闭', idle: '等待定位', locating: '正在获取位置…', located: '已获得位置', 'permission-denied': '系统位置权限未授予，请授权后重试', unavailable: '系统定位未开启或暂不可用', timeout: '定位超时，请重试', unsupported: '此设备暂不支持定位' }[locationTrackingState.value]));
-const advance = ref('30分钟'), recommendationMode = ref('interest');
 const notice = ref('');
 let noticeTimer;
 const deleteOpen = ref(false), deletePassword = ref(''), deleteError = ref(''), deleting = ref(false);
@@ -82,8 +84,9 @@ async function loadProfile() {
   if (!hasSession.value) return;
   profileLoading.value = true; profileError.value = '';
   try {
+    const token = readAccessToken();
     const result = await fetchProfile();
-    if (!mounted) return;
+    if (!mounted || token !== readAccessToken()) return;
     if (result.ok) {
       profile.nickname = result.data.display_name || initialProfile.nickname;
       profile.bio = result.data.bio;
@@ -99,6 +102,7 @@ async function loadProfile() {
   }
 }
 onMounted(loadProfile);
+watch(() => authState.revision, () => { hasSession.value = Boolean(readAccessToken()); profileLoaded.value = false; Object.assign(profile, initialProfile); selectedInterests.value = []; if (hasSession.value) void loadProfile(); });
 async function saveProfile() {
   if (!canEditProfile.value || !profileDraft.nickname.trim()) return;
   const draft = { ...profileDraft, nickname: profileDraft.nickname.trim(), bio: profileDraft.bio.trim() };
@@ -115,21 +119,6 @@ async function saveProfile() {
   }
   paneTrail.length = 0; pane.value = 'home';
   notify(hasSession.value ? '资料已保存' : '已保存到界面（未登录，仅本页有效）');
-}
-async function saveInterests(value) {
-  if (!canEditProfile.value) return;
-  if (hasSession.value) {
-    const result = await updateProfile({ interests: value.selected });
-    if (!result.ok) {
-      if (result.status === 401) forgetSession('登录状态已失效，请重新登录后再保存。');
-      else notify(result.error);
-      return;
-    }
-    selectedInterests.value = [...result.data.interests];
-  } else {
-    selectedInterests.value = [...value.selected];
-  }
-  prefs.personalized = value.personalized; recommendationMode.value = value.mode; paneTrail.length = 0; pane.value = 'home'; notify('兴趣与推荐设置已保存');
 }
 async function signOut() {
   try { await logoutAccount(); }
@@ -168,7 +157,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
       </div>
       <section class="profile-header" aria-label="个人资料">
         <ProfileAvatar :kind="profile.avatar" />
-        <div class="profile-copy"><h1 tabindex="-1">{{ profile.nickname }}</h1><p class="profile-identity">北京大学 · {{ profile.identity }}</p><p class="profile-bio">{{ profile.bio || '在燕园，遇见更多有趣的事。' }}</p></div>
+        <div class="profile-copy"><h1 tabindex="-1">{{ profile.nickname }}</h1><p class="profile-identity">北京大学 · {{ identityLabel }}</p><p class="profile-bio">{{ profile.bio || '在燕园，遇见更多有趣的事。' }}</p></div>
         <button class="edit-profile" type="button" aria-label="编辑个人资料" :disabled="!canEditProfile" @click="open('profile')"><MoreIcon name="edit" /></button>
       </section>
       <section v-sketch class="interest-card sketch sketch-white" aria-labelledby="home-interest-title">
@@ -188,21 +177,13 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <p class="pane-lede">让这张小名片，更像你一点。</p>
         <div class="avatar-options" role="group" aria-label="选择头像"><button v-for="item in [{ id: 'student', label: '燕园同学' }, { id: 'star', label: '小星星' }, { id: 'leaf', label: '小树叶' }]" :key="item.id" type="button" :aria-label="`选择${item.label}头像`" :aria-pressed="profileDraft.avatar === item.id" @click="profileDraft.avatar = item.id"><ProfileAvatar :kind="item.id" /><span>{{ item.label }}</span><MoreIcon v-if="profileDraft.avatar === item.id" name="check" /></button></div>
         <label class="form-field"><span>昵称</span><div v-sketch class="field-outline sketch"><input v-model="profileDraft.nickname" maxlength="16" autocomplete="nickname" required aria-label="昵称" /></div></label>
-        <div class="form-two-columns"><label class="form-field"><span>校园身份</span><div v-sketch class="field-outline sketch"><select v-model="profileDraft.identity" aria-label="校园身份"><option>本科生</option><option>研究生</option><option>教职工</option><option>校友</option><option>访客</option></select></div></label><label class="form-field"><span>性别</span><div v-sketch class="field-outline sketch"><select v-model="profileDraft.gender" aria-label="性别"><option v-for="item in genders" :key="item.id" :value="item.id">{{ item.label }}</option></select></div></label></div>
-        <label class="form-field"><span>院系</span><div v-sketch class="field-outline sketch"><input v-model="profileDraft.school" maxlength="30" aria-label="院系" placeholder="也可以暂时不填" /></div></label>
+        <p class="small-note">校园身份可在“兴趣小档案”中选填，不收集性别或院系。</p>
         <label class="form-field"><span>一句话介绍自己</span><div v-sketch class="field-outline sketch"><textarea v-model="profileDraft.bio" rows="2" maxlength="60" aria-label="个人介绍" placeholder="最近想探索些什么？"></textarea></div></label>
         <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="!profileDraft.nickname.trim()">保存资料 <MoreIcon name="check" /></button>
       </form>
-      <InterestPreferences v-else-if="pane === 'interests'" :selected="selectedInterests" :personalized="prefs.personalized" :mode="recommendationMode" @save="saveInterests" />
+      <PersonalizationSettings v-else-if="pane === 'interests'" section="interests" @saved="loadProfile(); pane = 'home'; notify('兴趣与推荐偏好已保存')" />
       <FavoritesList v-else-if="pane === 'favorites'" @remove="notify" />
-      <section v-else-if="pane === 'permissions'" aria-label="通知设置">
-        <h2 class="field-heading">活动通知</h2>
-        <div class="switch-row"><span><strong>活动提醒</strong><small>提醒已收藏活动的开始时间</small></span><PreferenceSwitch v-model="prefs.reminders" label="活动提醒" /></div>
-        <div class="switch-row"><span><strong>兴趣推荐通知</strong><small>有新的相关活动时提醒我</small></span><PreferenceSwitch v-model="prefs.recommendations" label="兴趣推荐通知" /></div>
-        <div class="switch-row"><span><strong>夜间免打扰</strong><small>22:00—08:00 不发送活动通知</small></span><PreferenceSwitch v-model="prefs.quiet" label="夜间免打扰" /></div>
-        <h2 class="field-heading">提前多久提醒？</h2>
-        <div class="time-choices" role="group" aria-label="活动提醒提前时间"><button v-for="time in ['15分钟', '30分钟', '1小时']" :key="time" v-sketch class="sketch" :data-pencil="advance === time ? 'blue' : undefined" type="button" :aria-pressed="advance === time" :disabled="!prefs.reminders" @click="advance = time">{{ time }}</button></div>
-      </section>
+      <PersonalizationSettings v-else-if="pane === 'permissions'" section="notifications" @saved="notify('通知偏好已保存')" />
       <section v-else-if="pane === 'account'" aria-label="账户与隐私设置">
         <h2 class="field-heading">账户信息</h2>
         <dl class="account-info"><div><dt>账户 ID</dt><dd>{{ authState.user?.id || '演示账户' }}</dd></div><div><dt>登录邮箱</dt><dd>{{ authState.user?.email || '未登录' }}</dd></div></dl>
@@ -212,9 +193,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <button v-if="locationEnabled && !['locating', 'located'].includes(locationTrackingState)" type="button" @click="restartLocationTracking">重试定位</button>
         <p class="small-note">当前校区：北京大学燕园校区</p>
         <h2 class="field-heading spaced-heading">推荐数据偏好</h2><p class="small-note">你来决定，推荐可以参考哪些信息。</p>
-        <div class="switch-row"><span><strong>使用校园身份</strong><small>根据学生、教职工等身份筛选信息</small></span><PreferenceSwitch v-model="prefs.useIdentity" label="推荐使用校园身份" /></div>
-        <div class="switch-row"><span><strong>使用兴趣标签</strong><small>根据你圈选的兴趣调整推荐</small></span><PreferenceSwitch v-model="prefs.useInterests" label="推荐使用兴趣标签" /></div>
-        <p class="preview-note">个人资料与推荐偏好仍为界面预览。</p>
+        <button type="button" @click="open('interests')">修改身份、兴趣和推荐使用偏好</button>
         <button v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="signOut"><MoreIcon name="logout" />退出登录</button>
         <h2 class="field-heading spaced-heading">注销账号</h2>
         <p class="small-note">注销会永久删除账户、个人资料、对话、收藏、反馈及其处理记录，无法恢复；退出登录只结束当前会话，不会删除账户。</p>

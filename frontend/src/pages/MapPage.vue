@@ -9,6 +9,7 @@ import { sessionShuffle } from '../data/session-style';
 import { RouterLink, useRoute, onBeforeRouteLeave } from 'vue-router';
 import { mapBrowseContext } from './map/browse-context';
 import FavoriteButton from '../components/FavoriteButton.vue';
+import RecommendationList from '../components/RecommendationList.vue';
 import { isInformationId } from '../api/favorites';
 import { activityLabels, activityDetailRoute, activityMapSummary, fetchActivity } from '../api/activities';
 import { timeLabel } from './calendar/time';
@@ -20,7 +21,7 @@ import OsmAttribution from './map/OsmAttribution.vue';
 import mascot from '../assets/mascot.png';
 import campus from '../assets/maps/campus.json';
 import { isMapAttributionVisible } from './map/map-drawer-layout.mjs';
-import { activities, categories, venues } from './map/demo.js';
+import { categories, venues } from './map/demo.js';
 import { useNearbyActivities } from './map/useNearbyActivities';
 import { isWithinCampusLocationRange, normalizeHeading, orientationHeading, orientationSensorHeading, preserveHeading, toDeviceMapLocation } from './map/device-location.mjs';
 import { currentLocation, locationTrackingState, refreshCurrentLocation, restartLocationTracking } from '../platform/location-tracker';
@@ -62,7 +63,6 @@ let centerAfterNextLocation = false;
 let centeredOnDevice = false;
 let webOrientationSensor = null;
 
-const campusActivities = activities.filter(item => item.building);
 const currentLiveActivities = computed(() => matchedActivities.value.filter(item => item.building === selected.value));
 const currentBuilding = computed(() => {
   if (!selected.value) return null;
@@ -81,13 +81,7 @@ const results = computed(() => {
     || matchedActivities.value.some(activity => activity.building === building.id
       && (activity.title || '').toLowerCase().includes(value))).slice(0, 6);
 });
-const venuePage = ref(0), activityPage = ref(0), likedPage = ref(0);
-const showAllLiked = ref(false);
-const likedPreview = sessionShuffle('map-demo-liked', campusActivities).slice(0, 3);
-const likedActivities = computed(() => showAllLiked.value ? campusActivities : likedPreview);
-function showAll(section) {
-  if (section === 'liked') showAllLiked.value = true;
-}
+const venuePage = ref(0), activityPage = ref(0);
 const buildingPalette = ['pink', 'yellow', 'blue', 'mint'];
 const venuePencil = Object.fromEntries(sessionShuffle('map-demo-venues', venues).map((venue, index) => [venue.id, buildingPalette[index % buildingPalette.length]]));
 const venueCards = computed(() => nearbyBuildings.value.map((building, index) => ({
@@ -224,7 +218,6 @@ function syncPage(event, which) {
   if (!card) return;
   const index = Math.max(0, Math.round(event.currentTarget.scrollLeft / (card.offsetWidth + 10)));
   if (which === 'venue') venuePage.value = index;
-  else if (which === 'liked') likedPage.value = index;
   else activityPage.value = index;
 }
 function placeLine(activity) {
@@ -556,20 +549,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           </div>
           <div v-if="nearbyActivities.length" class="pager" aria-hidden="true"><span v-for="(activity, index) in nearbyActivities" :key="activity.id" :class="{ on: activityPage === index }"></span></div>
         </section>
-        <section class="nearby-block">
-          <div class="block-head">
-            <div class="block-title"><AppIcon class="title-spark" name="spark" /><h2>猜你喜欢</h2><span class="demo-stamp">演示推荐</span><AppIcon class="title-spark is-right" name="spark" /></div>
-            <button class="see-all" type="button" @click="showAll('liked')">查看全部 <AppIcon name="chevron" /></button>
-          </div>
-          <div class="snap-row" aria-label="猜你喜欢" @scroll.passive="syncPage($event, 'liked')">
-            <button v-for="activity in likedActivities" :key="activity.id" v-sketch class="event-card sketch sketch-white sketch-cast" :data-cast="activityPencil(activity.category)" @click="openActivity(activity)">
-              <span v-sketch class="place-badge sketch pencil-fill sketch-cast" :data-pencil="activityPencil(activity.category)" :data-cast="activityPencil(activity.category)"><AppIcon :name="activityIcon(activity.category)" /></span>
-              <span class="event-copy"><small>{{ activity.label }}</small><strong>{{ activity.title }}</strong><span><AppIcon name="pin" />{{ activity.distance }} · {{ startTime(activity.time) }}</span></span>
-              <AppIcon class="card-forward" name="chevron" />
-            </button>
-          </div>
-          <div class="pager" aria-hidden="true"><span v-for="(activity, index) in likedActivities" :key="activity.id" :class="{ on: likedPage === index }"></span></div>
-        </section>
+        <RecommendationList activity-only compact />
         <section class="agent-promo">
           <div v-sketch class="agent-bubble sketch sketch-white sketch-cast" data-cast="blue">
             <h2><span>不知道去哪？</span><svg class="bubble-rays" viewBox="0 0 36 28" aria-hidden="true"><path d="M4 18c7-1 12-2 18-4" /><path d="M8 24c7-3 13-8 18-13" /><path d="M16 26c4-5 7-11 9-17" /></svg></h2>

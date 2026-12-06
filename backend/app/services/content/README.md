@@ -1,5 +1,7 @@
 # 通用信息系统
 
+公开内容的兴趣分类复用本模块内部 Agent 的任务引擎、模型传输、预算、重试与审计；仅传标题和正文，逐字证据校验后自动发布分类，不生成或覆盖结构化活动事实。实现与独立 worker 操作见[个性化推荐](../../../README.md#个性化推荐与本地提醒)，共用边界见[架构说明](../../../../docs/architecture.md#个性化与通知边界)。公开推荐请求不触发模型调用，失败回退通用候选。
+
 为活动列表、日历、地图、推荐和 Agent 等后端模块提供共同的信息来源。[#60](https://github.com/TomoriKaho/Livelife/issues/60) 的 Python 服务负责采集契约、SQL 持久化和统一查询。[#63](https://github.com/TomoriKaho/Livelife/issues/63) 本地 Demo 用独立 HTTP 入口验证公众号原文导入、[#61](https://github.com/TomoriKaho/Livelife/issues/61) 所需的附近活动筛选，以及 Agent 可读取的检索文本。
 
 信息变更通过迁移 `0009_hybrid_retrieval` 的数据库触发器同步索引版本，涵盖新增、更新和删除；任务状态与信息写入同事务，原有快照幂等规则不变。采集入库不调用模型，独立 worker 负责分块和编码；索引未就绪或服务失败时仍可关键词查询。配置、迁移前提、失败重试和重建统一见[检索模块](../retrieval/README.md)。

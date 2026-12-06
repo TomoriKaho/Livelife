@@ -7,6 +7,9 @@ import PageHeading from './components/PageHeading.vue';
 import PageFooter from './components/PageFooter.vue';
 import BottomNav from './components/BottomNav.vue';
 import { startLocationTracking, stopLocationTracking } from './platform/location-tracker';
+import { refreshPreferences, preferenceState } from './state/preferences';
+import { startNotificationSync, synchronizeNotifications } from './platform/notifications';
+import { favorites } from './state/favorites';
 
 const route = useRoute();
 const router = useRouter();
@@ -14,18 +17,15 @@ const page = computed(() => route.meta);
 const focusShell = computed(() => page.value.shell === 'focus');
 const main = ref(null);
 const heading = ref(null);
-const toastVisible = ref(false);
-let toastTimer;
 
 function goBack() {
   if (router.options.history.state.back) router.back();
   else router.replace('/map');
 }
-function showNotification() {
-  clearTimeout(toastTimer);
-  toastVisible.value = true;
-  toastTimer = setTimeout(() => { toastVisible.value = false; }, 2600);
-}
+function showNotification() { void router.push('/notifications'); }
+let stopNotifications;
+watch(() => preferenceState.revision, () => { void synchronizeNotifications().catch(() => {}); });
+watch(() => JSON.stringify(favorites.state.saved), () => { void synchronizeNotifications().catch(() => {}); });
 function updateTitle() { document.title = `${page.value.title || '手机端设计'} · PKU LiveLife`; }
 watch(() => route.fullPath, async () => {
   updateTitle();
@@ -37,10 +37,12 @@ watch(() => route.fullPath, async () => {
 onMounted(() => {
   updateTitle();
   void startLocationTracking();
+  void refreshPreferences();
+  stopNotifications = startNotificationSync(id => { void router.push({ path: '/detail', query: { id } }); });
 });
 onBeforeUnmount(() => {
-  clearTimeout(toastTimer);
   void stopLocationTracking();
+  stopNotifications?.();
 });
 </script>
 
@@ -55,5 +57,4 @@ onBeforeUnmount(() => {
     </main>
     <BottomNav v-if="!focusShell" :active="page.nav" />
   </div>
-  <div id="toast" v-sketch v-show="toastVisible" class="toast sketch" role="status"><span>消息通知区域待设计</span></div>
 </template>

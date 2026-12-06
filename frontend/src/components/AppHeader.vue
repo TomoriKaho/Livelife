@@ -13,7 +13,7 @@ defineEmits(['notify']);
     </RouterLink>
     <span class="campus"><AppIcon name="pin" />燕园<AppIcon class="campus-caret" name="chevron" /></span>
     <button class="icon-button notification-button" type="button" aria-label="消息通知" @click="$emit('notify')">
-      <AppIcon name="bell" /><span class="notification-dot" aria-hidden="true"></span>
+      <AppIcon name="bell" />
     </button>
   </header>
 </template>
