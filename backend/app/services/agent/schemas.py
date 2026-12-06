@@ -1,7 +1,16 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+
+class AgentLimitDetail(BaseModel):
+    code: str
+    reset_at: AwareDatetime | None = Field(default=None, description="End of the fixed UTC window")
+
+
+class AgentLimitResponse(BaseModel):
+    detail: AgentLimitDetail
 
 
 class CreateSessionResponse(BaseModel):

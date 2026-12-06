@@ -2,6 +2,7 @@ import { authState, readAuthToken, clearSession, onAuthSessionChange } from './a
 import { checkAndroidStatus } from '../platform/android-config';
 import { getApiBaseUrl } from '../platform/web';
 import { usableCurrentLocation } from '../platform/location-tracker';
+import { readAgentHttpError } from './agent-error';
 import { readAgentEvents } from './agent-stream.mjs';
 
 const STORAGE_KEY = 'livelife.agent.session.v3';
@@ -80,13 +81,13 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
   });
   assertIdentity(captured);
   if (!response.ok) {
-    let code = `http_${response.status}`;
-    try { code = (await response.json())?.detail?.code || code; } catch { /* retain status */ }
-    if (response.status === 401 && !['invalid_session', 'session_token_required'].includes(code)) {
+    const error = await readAgentHttpError(response);
+    assertIdentity(captured);
+    if (response.status === 401 && !['invalid_session', 'session_token_required'].includes(error.message)) {
       expireIdentity(captured);
       throw new Error('authentication_required');
     }
-    throw new Error(code);
+    throw error;
   }
   const data = response.status === 204 ? undefined as T : await response.json() as T;
   assertIdentity(captured);
