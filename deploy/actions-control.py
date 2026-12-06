@@ -345,30 +345,7 @@ class Controller(AndroidActions, RemoteActions, WebActions):
         if event_name == "workflow_run":
             run = event["workflow_run"]
             if run.get("name") in REQUESTS:
-                result = self.remote_completed(run)
-                if self.android_enabled and getattr(self, "course_checked_run", None) == (run["id"], run.get("run_attempt", 1), run["head_sha"]):
-                    checked = self.github.call(
-                        f"/repos/{self.repo}/actions/runs/{int(run['id'])}"
-                    )
-                    if (
-                        checked.get("conclusion") == "success"
-                        and checked["head_repository"]["full_name"] == self.repo
-                        and checked.get("path", "").split("@")[0]
-                        == REQUESTS[checked["name"]][1]
-                        and (
-                            checked["name"] == "Frontend build request"
-                            or checked["head_branch"] != "main"
-                        )
-                    ):
-                        self.sync_android(
-                            checked["head_branch"],
-                            checked["head_sha"],
-                            int(checked["id"]) * 1000
-                            + int(checked.get("run_attempt", 1)),
-                            checked["id"],
-                            checked.get("run_attempt", 1),
-                        )
-                return result
+                return self.remote_completed(run)
             try:
                 result = self.build_completed(run)
             except Exception:
