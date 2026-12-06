@@ -5,7 +5,7 @@ import { buildingIndoor, indoorSources, resolveIndoorLocation, type IndoorRoom }
 interface Activity { id: string; title: string | null; building: string | null; location: string;
   location_resolution?: { room?: string | null; floor?: string | null } | null }
 const props = defineProps<{ building: { id: string; levels?: number | null }; floor: number; activities: Activity[]; selectedRoom?: string | null }>();
-const emit = defineEmits<{ floor: [number]; activity: [Activity]; 'update:selectedRoom': [string | null] }>();
+const emit = defineEmits<{ floor: [number]; activity: [Activity]; building: [string]; 'update:selectedRoom': [string | null] }>();
 const interior = computed(() => buildingIndoor(props.building));
 const roomTerm = computed(() => interior.value.roomTerm || '教室');
 const activeFloor = computed(() => interior.value.floors.find(item => item.level === props.floor));
@@ -35,6 +35,9 @@ function labelSize(room: IndoorRoom) {
 <template>
   <section class="indoor-explorer" aria-label="建筑室内信息" :data-detail="interior.detail">
     <p class="indoor-note">{{ interior.note }}</p>
+    <div v-if="interior.connectedBuildings?.length" class="room-options" aria-label="连接楼翼">
+      <button v-for="link in interior.connectedBuildings" :key="link.buildingId" type="button" @click="emit('building', link.buildingId)">连接楼翼：{{ link.label }} ↗</button>
+    </div>
     <div v-if="interior.floors.length" class="indoor-floors" role="tablist" aria-label="选择已登记楼层">
       <button v-for="item in interior.floors" :key="item.id" type="button" role="tab" :aria-selected="floor === item.level"
         :class="{ active: floor === item.level }" @click="emit('floor', item.level)">{{ item.label }}<small>{{ item.detail === 'room' ? `${roomTerm}图` : '楼层' }}</small></button>
@@ -47,6 +50,10 @@ function labelSize(room: IndoorRoom) {
         <p v-if="densePlan" class="plan-note">可左右滑动参考图，或用下方列表选择{{ roomTerm }}。</p>
         <div class="indoor-plan-scroll" :class="{ dense: densePlan }" :style="{ '--plan-min-width': `${activeFloor.plan.displayMinWidth || 850}px` }" tabindex="0" :aria-label="`${activeFloor.label}${roomTerm}参考图滚动区域`">
         <svg class="indoor-plan" :viewBox="activeFloor.plan.viewBox.join(' ')" role="group" :aria-label="`${activeFloor.label}${roomTerm}位置参考图`">
+          <g v-for="(feature, index) in activeFloor.features" :key="`feature-${index}`" class="plan-feature" :class="feature.kind" aria-hidden="true">
+            <polygon :points="feature.polygon.map(point => point.join(',')).join(' ')" />
+            <text :x="feature.labelPoint[0]" :y="feature.labelPoint[1]">{{ feature.label }}</text>
+          </g>
           <g v-for="room in activeFloor.rooms" :key="room.id" role="button" tabindex="0" :aria-label="`${roomTerm} ${room.label}${room.name ? ` · ${room.zone} ${room.name}` : ''}，${roomCount(room.id)} 条关联活动`"
             :aria-pressed="selectedRoom === room.id" :class="{ chosen: selectedRoom === room.id, occupied: roomCount(room.id) > 0 }"
             @click="toggleRoom(room.id)" @keydown.enter.prevent="toggleRoom(room.id)" @keydown.space.prevent="toggleRoom(room.id)">
@@ -68,7 +75,7 @@ function labelSize(room: IndoorRoom) {
     </template>
     <p v-if="unplaced.length" class="plan-note">{{ unplaced.length }} 条活动未能确认楼层，保留在上方建筑活动列表。</p>
     <details v-if="sources.length" class="indoor-sources"><summary>布局来源与核验范围</summary>
-      <div v-for="source in sources" :key="source.id"><a :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.publisher }} · {{ source.title }}</a><p>{{ source.publishedAt ? `发布 ${source.publishedAt}` : '官网未标注发布日期' }} · 资料核对 {{ source.checkedAt }}（非实地核验）</p><p>{{ source.scope }}</p></div>
+      <div v-for="source in sources" :key="source.id"><a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.publisher }} · {{ source.title }}</a><span v-else>{{ source.publisher }} · {{ source.title }}</span><p>{{ source.publishedAt ? `发布 ${source.publishedAt}` : '资料未标注发布日期' }} · 资料核对 {{ source.checkedAt }}（非实地核验）</p><p>{{ source.scope }}</p></div>
     </details>
   </section>
 </template>
@@ -88,6 +95,10 @@ function labelSize(room: IndoorRoom) {
 .indoor-plan polygon { fill: #f4d87d; stroke: #5a6467; stroke-width: 2; }
 .indoor-plan text { fill: #20304b; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
 .indoor-plan g { cursor: pointer; }
+.indoor-plan .plan-feature { pointer-events: none; cursor: default; }
+.indoor-plan .plan-feature polygon { fill: #e2e8e8; stroke: #8b999e; stroke-width: 1; }
+.indoor-plan .plan-feature text { font-size: 18px; fill: #526574; }
+.indoor-plan .courtyard polygon { fill: #e5eddc; stroke-dasharray: 5 4; }
 .indoor-plan .occupied polygon { fill: #a9d7e4; }
 .indoor-plan .chosen polygon, .indoor-plan g:focus-visible polygon { fill: #92cda8; stroke: #20304b; stroke-width: 5; }
 .plan-note, .indoor-sources { color: #63737b; font-size: 11px; }
