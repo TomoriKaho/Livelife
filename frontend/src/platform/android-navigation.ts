@@ -9,6 +9,15 @@ export function registerBackHandler(handler: () => boolean) {
   handlers.push(handler);
   return () => { const i = handlers.indexOf(handler); if (i >= 0) handlers.splice(i, 1); };
 }
+export function onNativeResume(callback: () => void) {
+  if (!Capacitor.isNativePlatform()) return;
+  let stopped = false;
+  const handle = App.addListener('resume', () => { if (!stopped) callback(); });
+  return () => {
+    stopped = true;
+    void handle.then(listener => listener.remove());
+  };
+}
 export async function setupAndroidNavigation(router: Router) {
   if (!Capacitor.isNativePlatform()) return;
   await App.addListener('backButton', () => {
