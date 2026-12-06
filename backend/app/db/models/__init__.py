@@ -10,6 +10,7 @@ from app.db.models.favorite import ActivityFavorite
 from app.db.models.feedback import FeedbackEvent, UserFeedback
 from app.db.models.information import InformationRecord, MapPlaceRecord, PlaceAliasRecord
 from app.db.models.personalization import ContentClassification, UserNotice, UserPreference
+from app.db.models.poster import PosterAsset, PosterSource
 from app.db.models.processing import ProcessingAttempt, ProcessingGate, ProcessingJob
 from app.db.models.profile import UserInterest, UserProfile
 from app.db.models.retrieval import RetrievalChunk, RetrievalState
@@ -36,6 +37,8 @@ __all__ = [
     "ProcessingAttempt",
     "ProcessingGate",
     "ProcessingJob",
+    "PosterAsset",
+    "PosterSource",
     "EmailVerificationCode",
     "InformationRecord",
     "MapPlaceRecord",

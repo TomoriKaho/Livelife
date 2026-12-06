@@ -19,6 +19,12 @@ class SplitProcessor(Processor):
     def __init__(self, sessions, model=None):
         super().__init__(sessions, model or SplitModel())
 
+    def normalize(self, source):
+        return normalize_source(source)
+
+    def extra_context(self, source):
+        return {}
+
     def correct(self, job_id, changes, *, reviewed_by, reason):
         """Explicit local maintenance; reuse source evidence, never approve automatically."""
         from app.services.content.changes import ChangeSelection
@@ -81,7 +87,7 @@ class SplitProcessor(Processor):
             return snapshot(job)
 
     def submit(self, source):
-        source = normalize_source(InformationInput.model_validate(source))
+        source = self.normalize(InformationInput.model_validate(source))
         with self.sessions() as session:
             article = session.scalar(
                 select(SourceArticle).where(
@@ -89,15 +95,26 @@ class SplitProcessor(Processor):
                     SourceArticle.source_id == source.source_id,
                 )
             )
+            prior = session.get(ProcessingJob, article.job_id) if article else None
+            old_media = (
+                prior.source.get("raw_payload", {}).get("poster_evidence") if prior else None
+            )
+            new_media = source.raw_payload.get("poster_evidence")
+            if old_media and not new_media:
+                raise ProcessingError("poster_source_requires_image_workflow")
             if article and article.fingerprint == source_hash(source):
                 previous = session.get(ProcessingJob, article.job_id)
-                if previous and previous.key == digest(
-                    [previous.content_hash, self.model.identity, self.model.version]
+                if (
+                    previous
+                    and previous.key
+                    == digest([previous.content_hash, self.model.identity, self.model.version])
+                    and old_media == new_media
                 ):
                     return previous.id
             baseline = context(session, source)
             data = source.model_dump(mode="json")
             data["raw_payload"] = {
+                **self.extra_context(source),
                 "split_context": baseline,
                 "change_context": candidates(session, source),
             }
@@ -172,10 +189,19 @@ class SplitProcessor(Processor):
                     return snapshot(job)
                 if job.status != "needs_review":
                     raise ProcessingError("split_job_not_ready")
+                if job.version != self.model.version or job.model != self.model.name:
+                    raise ProcessingError("model_version_mismatch_submit_again")
                 source = InformationInput.model_validate(job.source)
-                verified = validate_split(
-                    SplitSelection.model_validate(job.result["selection"]), source
+                if hasattr(self.model, "validate_for_publication"):
+                    self.model.validate_for_publication(session, source)
+                selected = SplitSelection.model_validate(job.result["selection"])
+                verified = (
+                    self.model.validate_selection(selected, source)
+                    if hasattr(self.model, "validate_selection")
+                    else validate_split(selected, source)
                 )
+                if verified.get("blocked"):
+                    raise EvidenceError(verified["blocked"])
                 job.review = apply(session, job, source, verified)
                 apply_changes(
                     session,

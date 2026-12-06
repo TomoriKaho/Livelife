@@ -24,6 +24,12 @@ embedding-server = [
 local-db = [
     "pgembed==0.2.0",
 ]
+posters = [
+    "onnxruntime>=1.23,<2",
+    "opencv-python-headless>=4.11,<5",
+    "pillow>=12,<13",
+    "rapidocr==3.10.0",
+]
 
 [tool.uv]
 package = false

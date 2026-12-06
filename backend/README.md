@@ -4,6 +4,8 @@
 
 ## 后端安装、启动与检查
 
+公开海报采用可选 `posters` 依赖组及显式内部 worker，安装、`POSTER_*` 配置、原件保留、迁移 `0021_poster_media`、重试及分阶段真实验收见[海报识别说明](app/services/content/posters/README.md)。API 启动不会自动下载 OCR 权重或处理图片，普通文本和模型服务配置保持原有入口。
+
 兴趣广场公开内容列表提供 [`GET /content/articles`](app/api/content_feed/API.md)，支持分页、关键词、平台、来源与固定兴趣标签筛选；基础阅读不依赖模型，分类结果由既有推荐 worker 后台提供。
 
 后端使用 Python 3.12（`>=3.12,<3.13`）和 uv 管理依赖，精确依赖版本由 `backend/uv.lock` 锁定。先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv；macOS 已有 Homebrew 时可执行 `brew install uv`。仓库固定 Python 3.12 系列，补丁版本不限定。
