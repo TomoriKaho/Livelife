@@ -84,3 +84,12 @@ class PasswordChangeRequest(BaseModel):
         if self.current_password == self.new_password:
             raise ValueError("New password must differ from the current password")
         return self
+
+
+class PasswordResetRequest(EmailRequest):
+    """忘记密码：邮箱验证码通过后设置新密码，目标账户只由邮箱确定。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(pattern=r"^\d{6}$")
+    new_password: str = Field(min_length=10, max_length=128)

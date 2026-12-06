@@ -19,12 +19,15 @@ from app.schemas.accounts import (
     EmailRequest,
     LoginRequest,
     PasswordChangeRequest,
+    PasswordResetRequest,
     RegistrationRequest,
     SessionResponse,
     UserResponse,
 )
 from app.services.accounts.auth import (
     CODE_MAX_ATTEMPTS,
+    CODE_PURPOSE_PASSWORD_RESET,
+    CODE_PURPOSE_REGISTER,
     authenticated_user,
     code_digest,
     create_session,
@@ -40,6 +43,7 @@ from app.services.accounts.auth import (
 router = APIRouter(prefix="/auth", tags=["accounts"])
 bearer = HTTPBearer(auto_error=False)
 GENERIC_CODE_MESSAGE = "If the address can be registered, a verification code will be sent."
+GENERIC_RESET_CODE_MESSAGE = "If the address is registered, a password reset code will be sent."
 
 
 @router.post("/email-codes", status_code=status.HTTP_202_ACCEPTED)
@@ -69,6 +73,7 @@ def register(
         select(EmailVerificationCode)
         .where(
             EmailVerificationCode.email == payload.email,
+            EmailVerificationCode.purpose == CODE_PURPOSE_REGISTER,
             EmailVerificationCode.consumed_at.is_(None),
             EmailVerificationCode.expires_at > utcnow(),
             EmailVerificationCode.attempts < CODE_MAX_ATTEMPTS,
@@ -241,6 +246,78 @@ def change_password(
             UserSession.revoked_at.is_(None),
         )
         .values(revoked_at=utcnow())
+    )
+    session.commit()
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post("/password-reset/codes", status_code=status.HTTP_202_ACCEPTED)
+def send_password_reset_code(
+    payload: EmailRequest, session: Session = Depends(get_session)
+) -> dict[str, str]:
+    """忘记密码验证码：仅向已注册邮箱实际投递，响应保持泛化。"""
+
+    if session.scalar(select(User.id).where(User.email == payload.email)) is None:
+        return {"message": GENERIC_RESET_CODE_MESSAGE}
+    try:
+        if not issue_code(session, payload.email, CODE_PURPOSE_PASSWORD_RESET):
+            return {"message": GENERIC_RESET_CODE_MESSAGE}
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(status_code=503, detail="Email delivery is unavailable") from exc
+    return {"message": GENERIC_RESET_CODE_MESSAGE}
+
+
+@router.post(
+    "/password-reset",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        400: {"description": "Verification code is invalid, expired or already used"},
+        422: {"description": "New password does not meet the requirements"},
+        503: {"description": "Database is not configured"},
+    },
+)
+def reset_password(
+    payload: PasswordResetRequest,
+    response: Response,
+    session: Session = Depends(get_session),
+) -> Response:
+    """忘记密码：邮箱验证码校验通过后更新密码并撤销该账号全部会话。"""
+
+    user = session.scalar(
+        select(User)
+        .where(User.email == payload.email)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if user is None:
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired")
+    code_record = session.scalar(
+        select(EmailVerificationCode)
+        .where(
+            EmailVerificationCode.email == payload.email,
+            EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET,
+            EmailVerificationCode.consumed_at.is_(None),
+            EmailVerificationCode.expires_at > utcnow(),
+            EmailVerificationCode.attempts < CODE_MAX_ATTEMPTS,
+        )
+        .order_by(EmailVerificationCode.created_at.desc())
+    )
+    if code_record is None:
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired")
+    if not hmac.compare_digest(code_record.code_hash, code_digest(payload.code, code_record.salt)):
+        code_record.attempts += 1
+        session.commit()
+        raise HTTPException(status_code=400, detail="Verification code is invalid or expired")
+
+    now = utcnow()
+    code_record.consumed_at = now
+    user.password_hash = password_hash(payload.new_password)
+    session.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now)
     )
     session.commit()
     response.status_code = status.HTTP_204_NO_CONTENT

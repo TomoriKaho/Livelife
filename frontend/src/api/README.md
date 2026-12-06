@@ -72,6 +72,8 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 
 改密表单提交期间禁用三个输入和操作按钮，避免重复提交及编辑尚未确认的值。执行 `await (await import('/scripts/profile.browser.mjs')).verifyPasswordForm()` 验证长度、相同密码、两次确认、错误重试、重复提交以及成功/取消/离开账户页后的清空。它使用接口替身；真实后端与新旧密码登录的联调步骤见[个人页验收](../pages/more/README.md#修改密码验收)。
 
+`sendPasswordResetCode()` 与 `resetPassword()` 调用[忘记密码接口](../../../backend/app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，不需要登录：重置验证码响应保持泛化，前端提示“如果该邮箱已注册，重置验证码已发送”，不据响应判断邮箱是否存在；新密码沿用 10–128 位限制，`400` 提示验证码错误或已过期，`422` 提示新密码不合规，`503` 提示邮件服务不可用。重置成功后服务端撤销该账号全部会话，前端清理本地令牌并切回登录表单，要求用新密码重新登录。成功后不保存验证码或密码，提示语与输入随表单一起清空。
+
 登录和注册表单均要求校园邮箱、密码；本地可选测试入口只供接口调试，且没有 Agent 权限，见[账户契约](../../../backend/app/api/accounts/API.md#post-authlogin)。
 
 在独立本地 Vite 测试标签页执行 `await (await import('/scripts/agent-auth.browser.mjs')).verifyAgentAuth()`，验证账户/对话凭证分离、切换账号时拒绝迟到历史、清除缓存、中止 SSE、401 不匿名重试及跨标签变更。使用虚构令牌和响应，不访问真实模型。

@@ -19,6 +19,8 @@ CODE_RESEND_DELAY = timedelta(seconds=60)
 CODE_RATE_WINDOW = timedelta(minutes=15)
 CODE_RATE_LIMIT = 5
 CODE_MAX_ATTEMPTS = 5
+CODE_PURPOSE_REGISTER = "register"
+CODE_PURPOSE_PASSWORD_RESET = "password_reset"
 SESSION_SHORT_TTL = timedelta(days=1)
 SESSION_REMEMBER_TTL = timedelta(days=30)
 TEST_USER_ID = UUID("82054870-6c9c-4a64-9439-5204f8ede144")
@@ -96,13 +98,20 @@ def _smtp_settings() -> tuple[str, int, str, str, str]:
     return host, port, username, password, sender
 
 
-def send_verification_email(email: str, code: str) -> None:
+def send_verification_email(email: str, code: str, purpose: str = CODE_PURPOSE_REGISTER) -> None:
     host, port, username, password, sender = _smtp_settings()
     message = EmailMessage()
-    message["Subject"] = "Livelife 注册验证码"
     message["From"] = sender
     message["To"] = email
-    message.set_content(f"你的 Livelife 注册验证码是：{code}\n验证码 10 分钟内有效，请勿转发。")
+    if purpose == CODE_PURPOSE_PASSWORD_RESET:
+        message["Subject"] = "Livelife 密码重置验证码"
+        message.set_content(
+            f"你的 Livelife 密码重置验证码是：{code}\n"
+            "验证码 10 分钟内有效，请勿转发。如非本人操作，请忽略此邮件。"
+        )
+    else:
+        message["Subject"] = "Livelife 注册验证码"
+        message.set_content(f"你的 Livelife 注册验证码是：{code}\n验证码 10 分钟内有效，请勿转发。")
     context = ssl.create_default_context()
     if port == 465:
         with smtplib.SMTP_SSL(host, port, context=context, timeout=10) as client:
@@ -119,7 +128,9 @@ def send_verification_email(email: str, code: str) -> None:
             client.send_message(message)
 
 
-def issue_code(session: Session, email: str) -> bool:
+def issue_code(session: Session, email: str, purpose: str = CODE_PURPOSE_REGISTER) -> bool:
+    """Issue a code for exactly one purpose; rate limits count per purpose."""
+
     now = utcnow()
     session.execute(
         delete(EmailVerificationCode).where(
@@ -130,6 +141,7 @@ def issue_code(session: Session, email: str) -> bool:
         select(EmailVerificationCode)
         .where(
             EmailVerificationCode.email == email,
+            EmailVerificationCode.purpose == purpose,
             EmailVerificationCode.created_at >= now - CODE_RATE_WINDOW,
         )
         .order_by(EmailVerificationCode.created_at.desc())
@@ -149,15 +161,19 @@ def issue_code(session: Session, email: str) -> bool:
             created_at=now,
             expires_at=now + CODE_TTL,
             attempts=0,
+            purpose=purpose,
         )
     )
     session.commit()
     try:
-        send_verification_email(email, code)
+        send_verification_email(email, code, purpose)
     except Exception:
         record = session.scalar(
             select(EmailVerificationCode)
-            .where(EmailVerificationCode.email == email)
+            .where(
+                EmailVerificationCode.email == email,
+                EmailVerificationCode.purpose == purpose,
+            )
             .order_by(EmailVerificationCode.created_at.desc())
         )
         if record:

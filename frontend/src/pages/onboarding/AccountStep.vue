@@ -1,6 +1,6 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue';
-import { login as loginAccount, register as registerAccount, sendEmailCode } from '../../api/auth';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { login as loginAccount, register as registerAccount, resetPassword, sendEmailCode, sendPasswordResetCode } from '../../api/auth';
 import AppIcon from '../../components/AppIcon.vue';
 import BalloonArt from './BalloonArt.vue';
 import OnboardingIcon from './OnboardingIcon.vue';
@@ -23,6 +23,8 @@ const sendingCode = ref(false);
 const error = ref('');
 const notice = ref('');
 const codeCooldown = ref(0);
+const needsCode = computed(() => mode.value !== 'login');
+const isReset = computed(() => mode.value === 'reset');
 let cooldownTimer;
 onBeforeUnmount(() => clearInterval(cooldownTimer));
 
@@ -30,8 +32,13 @@ async function requestCode() {
   if (sendingCode.value || codeCooldown.value || !email.value.trim()) return;
   sendingCode.value = true; error.value = ''; notice.value = '';
   try {
-    await sendEmailCode(email.value.trim());
-    notice.value = '如果该邮箱可注册，验证码已发送，请查收邮件。';
+    if (isReset.value) {
+      await sendPasswordResetCode(email.value.trim());
+      notice.value = '如果该邮箱已注册，重置验证码已发送，请查收邮件。';
+    } else {
+      await sendEmailCode(email.value.trim());
+      notice.value = '如果该邮箱可注册，验证码已发送，请查收邮件。';
+    }
     codeCooldown.value = 60;
     cooldownTimer = setInterval(() => {
       codeCooldown.value -= 1;
@@ -45,14 +52,23 @@ async function requestCode() {
 async function submit() {
   if (busy.value) return;
   error.value = ''; notice.value = '';
-  if (mode.value === 'register' && password.value !== confirmPassword.value) {
+  if (needsCode.value && password.value !== confirmPassword.value) {
     error.value = '两次输入的密码不一致'; return;
   }
   busy.value = true;
   try {
-    if (mode.value === 'login') await loginAccount(email.value.trim(), password.value, remember.value);
-    else await registerAccount(email.value.trim(), verificationCode.value.trim(), password.value);
-    password.value = ''; confirmPassword.value = '';
+    if (mode.value === 'login') {
+      await loginAccount(email.value.trim(), password.value, remember.value);
+    } else if (mode.value === 'reset') {
+      await resetPassword(email.value.trim(), verificationCode.value.trim(), password.value);
+      password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
+      mode.value = 'login';
+      notice.value = '密码已重置，请使用新密码登录。';
+      return;
+    } else {
+      await registerAccount(email.value.trim(), verificationCode.value.trim(), password.value);
+    }
+    password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
     emit('login', { registered: mode.value === 'register' });
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
@@ -91,7 +107,7 @@ async function submit() {
     <div class="field">
       <div class="field-head">
         <label for="account-email">校园邮箱</label>
-        <span v-if="mode === 'register'" class="required">必填</span>
+        <span v-if="mode !== 'login'" class="required">必填</span>
       </div>
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="person" />
@@ -100,7 +116,7 @@ async function submit() {
       </span>
     </div>
 
-    <div v-if="mode === 'register'" class="field">
+    <div v-if="needsCode" class="field">
       <div class="field-head"><label for="account-code">邮箱验证码</label><span class="required">10 分钟有效</span></div>
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="lock" /><span class="rule" aria-hidden="true"></span>
@@ -112,19 +128,19 @@ async function submit() {
     <div class="field">
       <div class="field-head">
         <label for="account-password">密码</label>
-        <span v-if="mode === 'register'" class="required">必填</span>
+        <span v-if="mode !== 'login'" class="required">必填</span>
       </div>
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="lock" />
         <span class="rule" aria-hidden="true"></span>
-        <input id="account-password" v-model="password" :type="showPassword ? 'text' : 'password'" name="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :minlength="mode === 'register' ? 10 : undefined" maxlength="128" :placeholder="mode === 'register' ? '至少 10 位' : '请输入密码'" required>
+        <input id="account-password" v-model="password" :type="showPassword ? 'text' : 'password'" name="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :minlength="mode !== 'login' ? 10 : undefined" maxlength="128" :placeholder="mode !== 'login' ? '至少 10 位' : '请输入密码'" required>
         <button class="peek" type="button" :aria-pressed="showPassword" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
           <OnboardingIcon :name="showPassword ? 'eye-off' : 'eye'" />
         </button>
       </span>
     </div>
 
-    <div v-if="mode === 'register'" class="field">
+    <div v-if="needsCode" class="field">
       <div class="field-head">
         <label for="account-confirm">确认密码</label>
         <span class="required">必填</span>
@@ -144,12 +160,15 @@ async function submit() {
       记住登录状态
     </label>
 
+    <button v-if="mode === 'login'" class="forgot" type="button" @click="mode = 'reset'; error = ''; notice = ''">忘记密码？</button>
+    <button v-else-if="isReset" class="forgot" type="button" @click="mode = 'login'; error = ''; notice = ''">返回登录</button>
+
 
 
     <p v-if="error" class="form-message error" role="alert">{{ error }}</p>
     <p v-if="notice" class="form-message" role="status">{{ notice }}</p>
     <button v-sketch class="enter sketch pencil-fill" data-pencil="yellow" type="submit" :disabled="busy">
-      {{ busy ? '请稍候…' : mode === 'login' ? '登录并进入' : '验证邮箱并注册' }} <AppIcon class="forward" name="chevron" />
+      {{ busy ? '请稍候…' : mode === 'login' ? '登录并进入' : isReset ? '重置密码' : '验证邮箱并注册' }} <AppIcon class="forward" name="chevron" />
     </button>
   </form>
 </template>
@@ -172,6 +191,7 @@ async function submit() {
 .code-button { flex: none; min-height: 44px; padding: 4px 7px; border: 0; background: transparent; color: #456e99; font: inherit; font-size: 13px; }
 .code-button:disabled, .enter:disabled { opacity: .55; }
 .form-message { margin: 0 0 8px; color: #456e99; font-size: 13px; line-height: 1.5; }
+.forgot { align-self: flex-end; min-height: 44px; padding: 0 2px; border: 0; background: transparent; color: #456e99; font: inherit; font-size: 13px; }
 .form-message.error { color: #ad3e35; }
 .control { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 6px 0 14px; background: transparent; color: var(--ink); }
 .rule { width: 1px; align-self: stretch; margin: 14px 2px; background: #c5ceda; }
