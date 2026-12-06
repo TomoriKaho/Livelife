@@ -272,10 +272,11 @@ def delete_account(
         )
     )
     session.execute(delete(UserFeedback).where(UserFeedback.user_id == user.id))
-    from app.db.models import UserNotice, UserPreference
+    from app.db.models import ArticleFavorite, UserNotice, UserPreference
 
     session.execute(delete(UserNotice).where(UserNotice.user_id == user.id))
     session.execute(delete(UserPreference).where(UserPreference.user_id == user.id))
+    session.execute(delete(ArticleFavorite).where(ArticleFavorite.user_id == user.id))
     session.execute(delete(ActivityFavorite).where(ActivityFavorite.user_id == user.id))
     session.execute(delete(AgentUserUsage).where(AgentUserUsage.user_id == user.id))
     session.execute(

@@ -23,6 +23,7 @@ def is_activity():
     # belongs here as well, so hidden sources are never re-exposed by bookmarks.
     return (
         Information.available.is_(True)
+        & (Information.record_kind != "article")
         & (Information.platform != "demo")
         & or_(
             Information.record_kind == "activity",
@@ -44,6 +45,7 @@ def project(row: Favorite, source: Information | None, now: datetime) -> Favorit
     available = (
         source is not None
         and source.available
+        and source.record_kind != "article"
         and source.platform != "demo"
         and (
             source.record_kind == "activity"

@@ -8,6 +8,14 @@
 
 兴趣广场的标准公开 HTTP 适配为 [`GET /content/articles`](../../api/content_feed/API.md)，`feed.py` 复用统一查询并生成纯文本正文摘录，不需要模型配置。内部 `InformationQuery.source_name` 支持完整来源名称精确匹配，可与平台及关键词组合，不改变其他查询默认行为。
 
+## 文章分类结果与更新
+
+兴趣广场复用 `ContentClassification` 中的固定兴趣 ID 与原文摘录；`content_processing_links` 关联文章 UUID、当前标题/正文指纹和已有内部 Agent 任务，用于公开等待、运行、失败和过期状态。任务与尝试日志继续由 #101 维护，不另建模型通道。`recommendations.worker` 同时处理当前公开原文（包括14天推荐窗口之外的旧文，以及带取消/延期活动元数据的原文）与有效活动；活动推荐仍排除取消、延期或不可用活动，不在读取请求中联网生成。
+
+分类幂等键沿用来源、内容哈希、模型身份和版本；相同输入复用任务。标题/正文更新后旧摘要和标签立即停止对外生效，下次 worker 重新处理，验证当前指纹后才发布。仅来源/采集元数据更新且正文不变时可复用结果。空标签明确为 unmatched；缺少逐字依据为 ambiguous；未配置模型、服务不可用及额度错误为 failed，基础原文照常读取。暂时性错误及显式 `--retry-failed` 的冷却、额度、尝试上限沿用[后端 worker 配置](../../../README.md#个性化推荐与本地提醒)。没有成功结果时不制造摘要或匹配标签。
+
+不向模型发送账号偏好、收藏或位置。用户自定义标签本期不开放，六个目录 ID 由[个人资料契约](../../api/profile/API.md#get-profileinterests)维护；公开标签筛选与账号推荐是独立行为。文章收藏不复制正文或生成结果，原文不可用后的最小快照与注销清理见[文章收藏契约](../../api/favorites/ARTICLES.md)。
+
 ## 地点目录导入与旧数据回填
 
 标准地图接口见[地图活动查询 API](../../api/locations/API.md)。`content.map_query` 负责时间、关键词、半径与建筑排序；`InformationAggregator` 在写入时调用 `LocationResolver`。前端只展示结构化地点，不重复匹配原文。`InformationQuery.order_by` 默认仍为采集时间倒序，地图显式选择 `activity`，按开始时间和 UUID 升序。

@@ -374,6 +374,9 @@ def test_information_service_has_only_registered_business_adapters():
     # 兴趣广场见 backend/app/api/content_feed/API.md）；内部采集接口不对外注册。
     assert paths == {
         "/preferences/me",
+        "/favorites/articles",
+        "/favorites/articles/status",
+        "/favorites/articles/{target}",
         "/recommendations",
         "/notifications",
         "/notifications/sync",

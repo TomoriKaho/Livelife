@@ -3,6 +3,7 @@
 from app.db.models.accounts import EmailVerificationCode, User, UserSession
 from app.db.models.activity import ActivityChange, ActivityRecord, ActivitySource, SourceArticle
 from app.db.models.agent import AgentIpWindow, AgentMessage, AgentSession, AgentUserUsage
+from app.db.models.article_favorite import ArticleFavorite, ContentProcessingLink
 from app.db.models.base import Base
 from app.db.models.favorite import ActivityFavorite
 from app.db.models.feedback import FeedbackEvent, UserFeedback
@@ -13,6 +14,8 @@ from app.db.models.profile import UserInterest, UserProfile
 from app.db.models.retrieval import RetrievalChunk, RetrievalState
 
 __all__ = [
+    "ArticleFavorite",
+    "ContentProcessingLink",
     "ContentClassification",
     "UserNotice",
     "UserPreference",

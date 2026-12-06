@@ -25,7 +25,7 @@ async def run_once(sessions, *, limit=20, retry_failed=False, model=None):
     used = 0
     with sessions() as session:
         # Model input contains public text only; no account/profile/location is attached.
-        for item in eligible_rows(session, datetime.now(UTC)):
+        for item in eligible_rows(session, datetime.now(UTC), all_articles=True):
             current = session.get(ContentClassification, item.id)
             if (
                 current

@@ -7,7 +7,7 @@ import { safeSource, activityDetailRoute } from '../api/activities';
 import { preferenceState } from '../state/preferences';
 import { currentLocation, locationEnabled } from '../platform/location-tracker';
 
-const props = withDefaults(defineProps<{ activityOnly?: boolean; compact?: boolean }>(), { activityOnly: false, compact: false });
+const props = withDefaults(defineProps<{ activityOnly?: boolean; compact?: boolean; refreshRevision?: number }>(), { activityOnly: false, compact: false, refreshRevision: 0 });
 const items = ref<Recommendation[]>([]), loading = ref(false), error = ref(''), notice = ref(''), mode = ref('general'), next = ref<number | null>(null);
 let generation = 0;
 async function load(more = false) {
@@ -28,7 +28,7 @@ async function load(more = false) {
   } catch (cause) { if (current === generation) error.value = cause instanceof Error ? cause.message : '推荐读取失败，请重试。'; }
   finally { if (current === generation) loading.value = false; }
 }
-watch([() => authState.revision, () => preferenceState.revision, locationEnabled], () => { void load(); }, { immediate: true });
+watch([() => authState.revision, () => preferenceState.revision, locationEnabled, () => props.refreshRevision], () => { void load(); }, { immediate: true });
 onBeforeUnmount(() => { generation++; });
 </script>
 <template>

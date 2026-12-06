@@ -4,7 +4,7 @@
 
 ## 后端安装、启动与检查
 
-兴趣广场公开内容列表提供 [`GET /content/articles`](app/api/content_feed/API.md)，复用信息库的分页、关键词、平台与来源筛选，不依赖模型或推荐配置。
+兴趣广场公开内容列表提供 [`GET /content/articles`](app/api/content_feed/API.md)，支持分页、关键词、平台、来源与固定兴趣标签筛选；基础阅读不依赖模型，分类结果由既有推荐 worker 后台提供。
 
 后端使用 Python 3.12（`>=3.12,<3.13`）和 uv 管理依赖，精确依赖版本由 `backend/uv.lock` 锁定。先按 [uv 官方安装说明](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv；macOS 已有 Homebrew 时可执行 `brew install uv`。仓库固定 Python 3.12 系列，补丁版本不限定。
 
@@ -57,6 +57,10 @@ uv lock --check
 [信息系统的状态规则和维护入口](app/services/content/README.md#活动变更与有效版本109)说明自动处理、歧义重试、显式 CLI 更正及容量限制；[内容契约](app/api/content_feed/API.md)说明日历/详情，[前端联调](../frontend/README.md#日历真实活动联调)维护页面回归。执行 `uv run pytest tests/test_calendar_changes.py tests/test_activity_splitting.py tests/test_favorites.py tests/test_migrations.py`；真实模型、PostgreSQL、浏览器和 Android 分别记录结果，不把替身测试等同于模型效果。
 
 ## 个性化推荐与本地提醒
+
+文章分类/收藏扩展需升级 `0016_article_feed`：新增独立 `article_favorites` 与文章—任务关联表，并复用已有分类回填关联，不修改账号兴趣或活动收藏。开发入口自动迁移，独立库执行 `uv run alembic upgrade head`。沿用下文 `app.services.recommendations.worker`、现有 `AGENT_LLM_*` 与内容处理额度，不增加独立模型密钥或第二个 worker。共享环境是否启用仍以部署入口为准。降级会删除新增文章收藏和任务关联，无法恢复收藏，操作前备份；不会删除已有分类结果。规则见[文章处理](app/services/content/README.md#文章分类结果与更新)，契约见[文章收藏](app/api/favorites/ARTICLES.md)。
+
+专项：`uv run pytest tests/test_article_feed.py tests/test_content_feed.py tests/test_migrations.py`；安装 `local-db` 组并加 `--local-postgres` 可在隔离 PostgreSQL 检查新迁移、处理中读取、更新重处理和收藏隔离。固定合成样本的真实模型分类、网页与 Android 结果需在 PR 分别记录。
 
 升级 `0015_personalization` 后持久保存账号偏好、公开内容分类及应用内通知；现有账号保留资料/兴趣并标记已完成引导，新账号可完成或跳过。用户注销清理偏好和通知，公开分类不包含用户数据。契约见[偏好](app/api/preferences/API.md)、[推荐](app/api/recommendations/API.md)、[通知](app/api/notifications/API.md)。前后端需配套更新，Android 需要重新同步和打包。
 

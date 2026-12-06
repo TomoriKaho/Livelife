@@ -7,7 +7,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from app.db.models import ContentClassification, InformationRecord, ProcessingJob
+from app.db.models import (
+    ContentClassification,
+    ContentProcessingLink,
+    InformationRecord,
+    ProcessingJob,
+)
 from app.schemas.information import InformationInput
 from app.services.content.processing.model import ExtractionModel
 from app.services.content.processing.service import Processor, digest
@@ -81,6 +86,21 @@ async def classify(sessions, row, model=None, *, retry_failed=False):
     )
     processor = Processor(sessions, model or InterestModel())
     job_id = processor.submit(source)
+    with sessions.begin() as session:
+        current = session.scalar(
+            select(InformationRecord)
+            .where(InformationRecord.id == identity)
+            .with_for_update(of=InformationRecord)
+        )
+        if not current or not current.available or fingerprint(current) != expected:
+            return "stale"
+        link = session.get(ContentProcessingLink, identity)
+        if link:
+            link.fingerprint, link.job_id = expected, job_id
+        else:
+            session.add(
+                ContentProcessingLink(information_id=identity, fingerprint=expected, job_id=job_id)
+            )
     job = processor.get(job_id)
     if job["status"] == "failed":
         transient = job["error"] in {

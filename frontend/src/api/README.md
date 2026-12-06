@@ -4,6 +4,8 @@
 
 ## 个性化与通知
 
+兴趣广场的公开分类/标签字段由 `content.ts` 读取并校验，定义见 `content-processing.ts`，不逐条调用模型。`article-bookmarks.ts` 使用独立 `/favorites/articles` 与账户请求隔离机制；`article-bookmarks-core.ts` 管理确认后更新、分页、幂等重试及迟到读写，账号变化清空全部私有状态。具体范围与验收见[兴趣广场](../pages/interests/README.md)，不复用活动 ID/时间分类作为文章收藏。
+
 偏好读取共享同一在途请求，保存期间读取等待服务端写入确认；账号变化丢弃旧请求。对应回归为 `node --test scripts/preferences.test.mjs scripts/personalization-request.test.mjs`。
 
 [`personalization.ts`](personalization.ts) 调用账户偏好、公开/登录推荐及本人通知接口，统一校验 Android 配置和预览 SHA，十秒超时；请求发送前及响应读取后核对令牌与会话代次，拒绝迟到账号结果。401 清除当前会话，失败不回填样例。契约见[偏好](../../../backend/app/api/preferences/API.md)、[推荐](../../../backend/app/api/recommendations/API.md)和[通知](../../../backend/app/api/notifications/API.md)。偏好共享状态只采用服务端确认值；位置仅在应用定位已开启、已有授权新鲜坐标且个性化开启时随推荐读取传递，不为推荐重新启动采集。Android 本地提醒的计划校验、系统权限、重排与离线限制见[平台说明](../platform/NOTIFICATIONS.md)。
