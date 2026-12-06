@@ -24,6 +24,7 @@ from app.schemas.accounts import (
     SessionResponse,
     UserResponse,
 )
+from app.services.accounts import throttle
 from app.services.accounts.auth import (
     CODE_MAX_ATTEMPTS,
     CODE_PURPOSE_PASSWORD_RESET,
@@ -109,17 +110,24 @@ def register(
     )
 
 
-@router.post("/login", response_model=SessionResponse)
+@router.post(
+    "/login",
+    response_model=SessionResponse,
+    responses={429: {"description": "Authentication cooldown; see Retry-After"}},
+)
 def login(
     payload: LoginRequest,
     response: Response,
+    request: Request,
     session: Session = Depends(get_session),
 ) -> SessionResponse:
+    throttle.admit_source(session, "login", throttle.source(request))
     if not payload.email and not payload.password:
         if not test_login_enabled():
             raise HTTPException(status_code=403, detail="Test login is disabled")
         user = get_test_user(session)
     else:
+        attempt = throttle.admit_account(session, "login", payload.email)
         # Serialize password verification + session creation with password changes.
         # A login verified before a change must not mint a fresh token afterwards.
         user = session.scalar(select(User).where(User.email == payload.email).with_for_update())
@@ -131,7 +139,9 @@ def login(
             )
         )
         if user is None or not valid:
+            throttle.failed(session, attempt)
             raise HTTPException(status_code=401, detail="Email or password is incorrect")
+        throttle.succeeded(session, attempt)
     token, expires_in = create_session(session, user, payload.remember)
     response.headers["Cache-Control"] = "no-store"
     return SessionResponse(
@@ -194,6 +204,7 @@ def logout(
         400: {"description": "Current password is incorrect"},
         401: {"description": "Authentication required or session invalid"},
         503: {"description": "Database is not configured"},
+        429: {"description": "Password-check cooldown; see Retry-After"},
     },
 )
 def change_password(
@@ -202,8 +213,12 @@ def change_password(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
+    request: Request = None,
 ) -> Response:
     """修改密码：校验当前密码后更新，并撤销该账号的其他有效会话。"""
+
+    throttle.admit_source(session, "password", throttle.source(request))
+    attempt = throttle.admit_account(session, "password", user.email)
 
     # Authentication dependencies may have read an older password/session before
     # waiting for another change. Refresh under the account lock, then recheck.
@@ -237,7 +252,9 @@ def change_password(
     if not user.password_hash.startswith("scrypt$") or not verify_password(
         payload.current_password, user.password_hash
     ):
+        throttle.failed(session, attempt)
         raise HTTPException(status_code=400, detail="Current password is incorrect")
+    throttle.succeeded(session, attempt)
     user.password_hash = password_hash(payload.new_password)
     session.execute(
         update(UserSession)

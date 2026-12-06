@@ -68,6 +68,8 @@ def database(request, tmp_path):
         "0012_merge_feedback_retrieval",
         "0013_activity_changes",
         "calendar_and_main_heads",
+        "0017_email_code_purpose",
+        "0017_profile_avatar",
     ],
 )
 def test_upgrade_from_either_branch_preserves_data(database, start):
