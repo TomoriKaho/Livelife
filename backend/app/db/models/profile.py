@@ -18,6 +18,7 @@ class UserProfile(Base):
     )
     display_name: Mapped[str] = mapped_column(String(32))
     bio: Mapped[str] = mapped_column(String(200))
+    avatar_id: Mapped[str] = mapped_column(String(32), server_default="student")
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime())
 
 

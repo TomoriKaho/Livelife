@@ -7,10 +7,11 @@ export const pageMeta = {
 </script>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { registerBackHandler } from '../platform/android-navigation';
 import { locationEnabled, locationTrackingState, setLocationEnabled, restartLocationTracking } from '../platform/location-tracker';
+import { createProfileEditor, avatarOptions } from '../state/profile-editor';
 import { fetchProfile, readAccessToken, updateProfile } from '../api/profile';
 import ElasticList from './agent/ElasticList.vue';
 import FavoritesList from './more/FavoritesList.vue';
@@ -35,10 +36,12 @@ const router = useRouter(), route = useRoute(), root = ref(null), pane = ref(rou
 const paneTrail = [];
 // 会话令牌由账户系统（#65）写入；没有令牌时整页保持界面预览，不发起资料请求。
 const hasSession = ref(Boolean(readAccessToken()));
-const profileLoading = ref(hasSession.value), profileLoaded = ref(false), profileError = ref('');
-const canEditProfile = computed(() => !hasSession.value || (profileLoaded.value && !profileLoading.value));
-const profile = reactive({ ...initialProfile }), profileDraft = reactive({ ...initialProfile });
-const selectedInterests = ref([...initialInterests]);
+const editor = createProfileEditor({ read: fetchProfile, write: updateProfile }, () => `${authState.revision}:${readAccessToken()}`, initialProfile);
+editor.state = reactive(editor.state);
+if (!hasSession.value) editor.state.interests = [...initialInterests];
+const { loading: profileLoading, loaded: profileLoaded, error: profileError, saving: profileSaving, saveError: profileSaveError, interests: selectedInterests } = toRefs(editor.state);
+const canEditProfile = computed(() => !hasSession.value || (profileLoaded.value && !profileLoading.value && !profileSaving.value));
+const profile = editor.state.profile, profileDraft = editor.state.draft;
 const pickedInterests = computed(() => interests.filter(item => selectedInterests.value.includes(item.id)));
 const prefs = computed(() => preferenceState.value);
 const identityLabel = computed(() => identityOptions.find(item => item.id === preferenceState.value.identity)?.label || '暂不填写');
@@ -63,11 +66,11 @@ function open(id) {
   if (id === pane.value) return;
   if ((id === 'profile' || id === 'interests') && !canEditProfile.value) return;
   paneTrail.push(pane.value);
-  if (id === 'profile') Object.assign(profileDraft, profile);
+  if (id === 'profile') editor.begin();
   pane.value = id;
   if (id === 'favorites') router.replace({ path: '/more', query: { pane: 'favorites' } });
 }
-function goBack() { pane.value = paneTrail.pop() || 'home'; if (route.query.pane) router.replace('/more'); }
+function goBack() { if (pane.value === 'profile' && profileSaving.value) return; if (pane.value === 'profile') editor.cancel(); pane.value = paneTrail.pop() || 'home'; if (route.query.pane) router.replace('/more'); }
 const removeNativeBack = registerBackHandler(() => {
   if (pane.value === 'home') return false;
   goBack();
@@ -84,43 +87,26 @@ let mounted = true;
 onBeforeUnmount(() => { mounted = false; });
 async function loadProfile() {
   if (!hasSession.value) return;
-  profileLoading.value = true; profileError.value = '';
-  try {
-    const token = readAccessToken();
-    const result = await fetchProfile();
-    if (!mounted || token !== readAccessToken()) return;
-    if (result.ok) {
-      profile.nickname = result.data.display_name || initialProfile.nickname;
-      profile.bio = result.data.bio;
-      Object.assign(profileDraft, profile);
-      selectedInterests.value = [...result.data.interests];
-      profileLoaded.value = true;
-      return;
-    }
-    if (result.status === 401) { forgetSession('登录状态已失效，当前为界面预览。'); return; }
-    profileError.value = result.error;
-  } finally {
-    if (mounted) profileLoading.value = false;
-  }
+  const result = await editor.load();
+  if (result && !result.ok && result.status === 401) forgetSession('登录状态已失效，当前为界面预览。');
 }
 onMounted(loadProfile);
-watch(() => authState.revision, () => { hasSession.value = Boolean(readAccessToken()); profileLoaded.value = false; Object.assign(profile, initialProfile); selectedInterests.value = []; if (hasSession.value) void loadProfile(); });
+watch(() => authState.revision, () => {
+  hasSession.value = Boolean(readAccessToken()); editor.reset(); clearTimeout(noticeTimer); notice.value = '';
+  if (pane.value === 'profile') { paneTrail.length = 0; pane.value = 'home'; }
+  if (hasSession.value) void loadProfile();
+}, { flush: 'sync' });
+onBeforeUnmount(() => editor.reset());
 async function saveProfile() {
   if (!canEditProfile.value || !profileDraft.nickname.trim()) return;
-  const draft = { ...profileDraft, nickname: profileDraft.nickname.trim(), bio: profileDraft.bio.trim() };
-  if (hasSession.value) {
-    const result = await updateProfile({ display_name: draft.nickname, bio: draft.bio });
-    if (!result.ok) {
-      if (result.status === 401) forgetSession('登录状态已失效，请重新登录后再保存。');
-      else notify(result.error);
-      return;
-    }
-    Object.assign(profile, draft, { nickname: result.data.display_name, bio: result.data.bio });
-  } else {
-    Object.assign(profile, draft);
+  if (!hasSession.value) {
+    Object.assign(profile, profileDraft);
+    paneTrail.length = 0; pane.value = 'home'; notify('已保存到界面（未登录，仅本页有效）');
+    return;
   }
-  paneTrail.length = 0; pane.value = 'home';
-  notify(hasSession.value ? '资料已保存' : '已保存到界面（未登录，仅本页有效）');
+  if (await editor.save()) {
+    paneTrail.length = 0; pane.value = 'home'; notify('资料已保存');
+  }
 }
 async function signOut() {
   try { await logoutAccount(); }
@@ -211,14 +197,16 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
       </section>
     </template>
     <template v-else>
-      <header class="pane-heading"><button type="button" class="back-button" aria-label="返回" @click="goBack"><MoreIcon name="back" /></button><h1 tabindex="-1">{{ titles[pane] }}</h1></header>
+      <header class="pane-heading"><button type="button" class="back-button" aria-label="返回" :disabled="pane === 'profile' && profileSaving" @click="goBack"><MoreIcon name="back" /></button><h1 tabindex="-1">{{ titles[pane] }}</h1></header>
       <form v-if="pane === 'profile'" class="profile-form" @submit.prevent="saveProfile">
         <p class="pane-lede">让这张小名片，更像你一点。</p>
-        <div class="avatar-options" role="group" aria-label="选择头像"><button v-for="item in [{ id: 'student', label: '燕园同学' }, { id: 'star', label: '小星星' }, { id: 'leaf', label: '小树叶' }]" :key="item.id" type="button" :aria-label="`选择${item.label}头像`" :aria-pressed="profileDraft.avatar === item.id" @click="profileDraft.avatar = item.id"><ProfileAvatar :kind="item.id" /><span>{{ item.label }}</span><MoreIcon v-if="profileDraft.avatar === item.id" name="check" /></button></div>
-        <label class="form-field"><span>昵称</span><div v-sketch class="field-outline sketch"><input v-model="profileDraft.nickname" maxlength="16" autocomplete="nickname" required aria-label="昵称" /></div></label>
+        <div class="avatar-options" role="group" aria-label="选择头像"><button v-for="item in avatarOptions" :key="item.id" type="button" :aria-label="`选择${item.label}头像`" :disabled="profileSaving" :aria-pressed="profileDraft.avatar === item.id" @click="profileDraft.avatar = item.id"><ProfileAvatar :kind="item.id" /><span>{{ item.label }}</span><MoreIcon v-if="profileDraft.avatar === item.id" name="check" /></button></div>
+        <label class="form-field"><span>昵称</span><div v-sketch class="field-outline sketch"><input v-model="profileDraft.nickname" :disabled="profileSaving" maxlength="32" autocomplete="nickname" required aria-label="昵称" /></div></label>
         <p class="small-note">校园身份可在“兴趣小档案”中选填，不收集性别或院系。</p>
-        <label class="form-field"><span>一句话介绍自己</span><div v-sketch class="field-outline sketch"><textarea v-model="profileDraft.bio" rows="2" maxlength="60" aria-label="个人介绍" placeholder="最近想探索些什么？"></textarea></div></label>
-        <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="!profileDraft.nickname.trim()">保存资料 <MoreIcon name="check" /></button>
+        <label class="form-field"><span>一句话介绍自己</span><div v-sketch class="field-outline sketch"><textarea v-model="profileDraft.bio" :disabled="profileSaving" rows="2" maxlength="200" aria-label="个人介绍" placeholder="最近想探索些什么？"></textarea></div></label>
+        <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="profileSaving || !canEditProfile || !profileDraft.nickname.trim()">{{ profileSaving ? '正在保存…' : '保存资料' }} <MoreIcon name="check" /></button>
+        <p v-if="profileSaveError" role="alert">{{ profileSaveError }}</p>
+        <button type="button" :disabled="profileSaving" @click="goBack">取消</button>
       </form>
       <PersonalizationSettings v-else-if="pane === 'interests'" section="interests" @saved="loadProfile(); pane = 'home'; notify('兴趣与推荐偏好已保存')" />
       <FavoritesList v-else-if="pane === 'favorites'" @remove="notify" />

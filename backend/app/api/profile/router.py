@@ -11,7 +11,13 @@ from sqlalchemy.orm import Session
 from app.api.profile.deps import get_current_user_id
 from app.db.dependencies import get_session
 from app.db.models.profile import UserInterest, UserProfile
-from app.schemas.profile import INTEREST_CATALOG, InterestTag, ProfileResponse, ProfileUpdate
+from app.schemas.profile import (
+    DEFAULT_AVATAR,
+    INTEREST_CATALOG,
+    InterestTag,
+    ProfileResponse,
+    ProfileUpdate,
+)
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -51,6 +57,9 @@ def _get_or_create_profile(session: Session, user_id: UUID) -> UserProfile:
 
 def _to_response(session: Session, profile: UserProfile) -> ProfileResponse:
     return ProfileResponse(
+        avatar_id=profile.avatar_id
+        if profile.avatar_id in {"student", "star", "leaf"}
+        else DEFAULT_AVATAR,
         display_name=profile.display_name,
         bio=profile.bio,
         interests=_profile_tags(session, profile.user_id),
@@ -95,6 +104,8 @@ def update_profile(
             )
 
     profile = _get_or_create_profile(session, user_id)
+    if "avatar_id" in payload.model_fields_set:
+        profile.avatar_id = payload.avatar_id
     if payload.display_name is not None:
         profile.display_name = payload.display_name
     if payload.bio is not None:

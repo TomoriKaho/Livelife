@@ -1,4 +1,9 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
+
+AvatarId = Literal["student", "star", "leaf"]
+DEFAULT_AVATAR = "student"
 
 # 与 frontend/src/pages/onboarding/options.js 的兴趣标签保持一致；服务端以此目录为唯一校验来源。
 INTEREST_CATALOG: dict[str, str] = {
@@ -17,12 +22,14 @@ class InterestTag(BaseModel):
 
 
 class ProfileResponse(BaseModel):
+    avatar_id: AvatarId = DEFAULT_AVATAR
     display_name: str
     bio: str
     interests: list[str]
 
 
 class ProfileUpdate(BaseModel):
+    avatar_id: AvatarId = DEFAULT_AVATAR
     display_name: str | None = Field(default=None, min_length=1, max_length=32)
     bio: str | None = Field(default=None, max_length=200)
     interests: list[str] | None = Field(default=None, max_length=10)
