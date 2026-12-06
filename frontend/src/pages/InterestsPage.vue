@@ -10,6 +10,7 @@ export const pageMeta = {
 import { ref } from 'vue';
 import FeedCard from './interests/FeedCard.vue';
 import { useContentFeed } from './interests/useContentFeed';
+import RecommendationList from '../components/RecommendationList.vue';
 const filters = ref({ keyword: '', platform: '', source_name: '' });
 const { items, loading, error, nextOffset, reload, loadMore, retry } = useContentFeed(filters);
 </script>
@@ -27,7 +28,8 @@ const { items, loading, error, nextOffset, reload, loadMore, retry } = useConten
       </details>
       <button v-sketch class="action sketch sketch-white" type="submit">刷新内容</button>
     </form>
-    <p class="hint">兴趣推荐、标签筛选、自定义兴趣及文章账号收藏暂未开放。</p>
+    <RecommendationList />
+    <p class="hint">以下是公开内容列表；文章账号收藏尚未开放。</p>
     <section :aria-busy="loading" aria-label="公开内容列表">
       <p role="status">{{ loading ? '正在读取内容…' : `已显示 ${items.length} 条` }}</p>
       <div class="feed-list"><FeedCard v-for="item in items" :key="item.id" :item="item" /></div>

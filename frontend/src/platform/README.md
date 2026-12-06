@@ -2,6 +2,8 @@
 
 此目录放网页与 Capacitor 原生包共用的能力适配；页面只调用其公开函数，不直接处理原生插件或平台权限差异。
 
+Android 本地提醒、系统权限及账号切换清理见[通知适配](NOTIFICATIONS.md)；网页仅应用内通知，本期无远程推送。
+
 ## 开屏
 
 [startup-splash.ts](startup-splash.ts) 只在 Android 容器里使用。浏览器继续显示 `index.html` 的开屏。Android 在页面脚本开始时移除该节点，避免原生层关掉后又露出一次网页气球；界面就绪后调用 `StartupSplash.dismiss()`，初始化失败时调用 `fail()`。原生绘制、1 秒文案、15 秒重试和资源文件见 [Android 启动配置](../../android/README.md#开屏与原生启动配置)。

@@ -56,6 +56,24 @@ uv lock --check
 
 [信息系统的状态规则和维护入口](app/services/content/README.md#活动变更与有效版本109)说明自动处理、歧义重试、显式 CLI 更正及容量限制；[内容契约](app/api/content_feed/API.md)说明日历/详情，[前端联调](../frontend/README.md#日历真实活动联调)维护页面回归。执行 `uv run pytest tests/test_calendar_changes.py tests/test_activity_splitting.py tests/test_favorites.py tests/test_migrations.py`；真实模型、PostgreSQL、浏览器和 Android 分别记录结果，不把替身测试等同于模型效果。
 
+## 个性化推荐与本地提醒
+
+升级 `0015_personalization` 后持久保存账号偏好、公开内容分类及应用内通知；现有账号保留资料/兴趣并标记已完成引导，新账号可完成或跳过。用户注销清理偏好和通知，公开分类不包含用户数据。契约见[偏好](app/api/preferences/API.md)、[推荐](app/api/recommendations/API.md)、[通知](app/api/notifications/API.md)。前后端需配套更新，Android 需要重新同步和打包。
+
+API 读取不调用模型。按既有方法配置 `DATABASE_URL` 和 `AGENT_LLM_*`，在独立终端运行：
+
+```powershell
+uv run python -m app.services.recommendations.worker --once
+# 持续运行；共享环境启用方法见部署入口，本地运行不代表线上已部署。
+uv run python -m app.services.recommendations.worker --interval 60 --limit 20
+```
+
+worker复用 #101 持久任务、模型传输、共享额度和执行租约，公开原文仅用于固定兴趣分类与原文摘录。源内容变化自动使旧分类失效；无配置、失败或无匹配时返回明确的通用候选。暂时性错误至少间隔60秒后有限重试，永久证据错误保留诊断；`--retry-failed` 可显式重试，仍遵守尝试和额度限制。不使用用户聊天额度，不在模型请求里发送身份、兴趣或位置。
+
+本期通知为应用内消息和 Android 本地计划，无远程推送。worker更新账号通知，用户前台同步也会重算当前账号的计划；收藏/偏好更改、联网打开后撤销或重排设备提醒。没有通道不能在应用完全退出或离线期间即时撤销设备旧计划，具体权限、免打扰和范围见通知契约。部署至少启动一个独立worker；未启动且没有分类时，API仍可回退通用候选，但不能宣称后台分类已运行。
+
+专项检查：`uv run pytest tests/test_personalization.py tests/test_content_processing.py tests/test_migrations.py`。真实模型与 PostgreSQL/Android 实际送达须另行记录，不把替身或编译结果当作送达验收；前端步骤见[个性化与提醒验收](../frontend/src/pages/more/README.md#个性化与提醒验收)。不建议有偏好/通知数据时直接降级，恢复兼容备份或保留向前兼容服务。
+
 ## CORS 与浏览器联调
 
 本地服务直接接受浏览器跨域请求，来源白名单在 `app/main.py`：

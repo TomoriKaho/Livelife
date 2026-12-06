@@ -53,7 +53,7 @@ async function submit() {
     if (mode.value === 'login') await loginAccount(email.value.trim(), password.value, remember.value);
     else await registerAccount(email.value.trim(), verificationCode.value.trim(), password.value);
     password.value = ''; confirmPassword.value = '';
-    emit('login');
+    emit('login', { registered: mode.value === 'register' });
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
   } finally { busy.value = false; }

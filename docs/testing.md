@@ -158,6 +158,7 @@ versionCode / APK SHA-256：
 | 地图与外链 | [地图说明](../frontend/src/pages/map/README.md#外部网页与地图故障区分) |
 | 日历与活动状态 | [日历页面联调](../frontend/README.md#日历真实活动联调)、[活动变更规则](../backend/app/services/content/README.md#活动变更与有效版本109)；后端 `tests/test_calendar_changes.py`，前端 `scripts/calendar.test.mjs` |
 | 公开活动详情与返回 | [详情专项验收](../frontend/src/pages/detail/README.md#验证)；后端 `tests/test_activity_detail.py`，前端 `scripts/activity-detail.test.mjs`；分别记录真实后端、窄屏及 Android 结果 |
+| 个性化、引导与本地提醒 | [偏好、推荐及通知验收](../frontend/src/pages/more/README.md#个性化与提醒验收)；后端 `tests/test_personalization.py`，前端 `scripts/reminders.test.mjs`；模型替身、真实模型、网页、Android 实际送达分别记录 |
 | 分级楼层与教室资料 | [室内资料及验证](../frontend/src/pages/map/MODELING.md#分级室内资料)；`npm run test:indoor`，历史图与实地现状、图面坐标与地理精度分别核对 |
 | 用户反馈 | [前端提交与失败重试](../frontend/src/pages/more/README.md#用户反馈提交与验收)、[后端维护与独立数据库测试](../backend/README.md#用户反馈维护)；真实联调与浏览器替身结果分别记录 |
 | 前台定位平台适配 | [平台定位说明](../frontend/src/platform/README.md#前台定位)；网页分别验证允许、拒绝、关闭位置服务/超时、路由切换后的位置更新与地图手动居中；Android 粗略位置及持续监听待实机验证 |

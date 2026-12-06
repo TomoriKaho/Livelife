@@ -1,6 +1,12 @@
 # 客户端 API 调用
 
-本目录维护请求和客户端失败处理。服务端契约从[共享 API 入口](../../../docs/api.md)及对应模块说明读取；页面交互由页面模块维护。当前真实业务请求包括 hello、账户、个人资料、Agent 对话、地图活动查询、活动收藏与用户反馈。
+本目录维护请求和客户端失败处理。服务端契约从[共享 API 入口](../../../docs/api.md)及对应模块说明读取；页面交互由页面模块维护。当前真实业务请求包括 hello、账户、个人资料、Agent 对话、地图活动查询、活动收藏、用户反馈、个性化推荐与通知。
+
+## 个性化与通知
+
+偏好读取共享同一在途请求，保存期间读取等待服务端写入确认；账号变化丢弃旧请求。对应回归为 `node --test scripts/preferences.test.mjs scripts/personalization-request.test.mjs`。
+
+[`personalization.ts`](personalization.ts) 调用账户偏好、公开/登录推荐及本人通知接口，统一校验 Android 配置和预览 SHA，十秒超时；请求发送前及响应读取后核对令牌与会话代次，拒绝迟到账号结果。401 清除当前会话，失败不回填样例。契约见[偏好](../../../backend/app/api/preferences/API.md)、[推荐](../../../backend/app/api/recommendations/API.md)和[通知](../../../backend/app/api/notifications/API.md)。偏好共享状态只采用服务端确认值；位置仅在应用定位已开启、已有授权新鲜坐标且个性化开启时随推荐读取传递，不为推荐重新启动采集。Android 本地提醒的计划校验、系统权限、重排与离线限制见[平台说明](../platform/NOTIFICATIONS.md)。
 
 ## 用户反馈
 

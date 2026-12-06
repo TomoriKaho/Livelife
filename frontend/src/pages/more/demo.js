@@ -1,8 +1,8 @@
 export const initialProfile = {
-  nickname: '燕园小同学', identity: '本科生', school: '信息科学技术学院',
+  nickname: '燕园小同学', identity: '暂不填写', school: '',
   gender: 'private', bio: '今天也想发现一点新鲜事。', avatar: 'student',
 };
-export const initialInterests = ['sport', 'film', 'club', 'lecture'];
+export const initialInterests = [];
 export const menuItems = [
   { id: 'account', label: '账户与隐私', note: '账户信息、推荐数据', icon: 'shield', color: 'blue' },
   { id: 'permissions', label: '通知设置', note: '活动提醒、提醒设置', icon: 'bell', color: 'mint' },

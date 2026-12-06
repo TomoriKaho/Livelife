@@ -4,6 +4,8 @@
 
 本目录是 Capacitor Android 测试工程。网页、APK 和后端有各自版本；只验收分发 APK 时无需安装 Android Studio。启用证据、下载地址和配对规则见[部署入口](../../docs/deployment.md)，签名及控制工具由[分发维护说明](../../deploy/ANDROID.md)维护。
 
+本地活动提醒使用 `@capacitor/local-notifications`，需重新构建安装包；应用内开关与系统通知授权分别管理。不申请精确闹钟特权，不提供远程推送，验收步骤和离线限制见[本地提醒](../src/platform/NOTIFICATIONS.md)。
+
 ## 1. 根据分工准备环境
 
 只开发 Vue 页面：按[前端 README](../README.md#运行环境与安装)准备 Node/npm 并启动网页。只验收 APK：有 Android 手机和浏览器即可，不需要 Android Studio。
@@ -39,7 +41,7 @@ Android Studio 内置 JDK 不一定被 java_home 识别，可直接指定其真�
 VITE_API_BASE_URL=https://192.144.253.40/api/staging/
 ```
 
-该地址是共享测试后端，会随 main 更新。APP 内 localhost 指手机自身，不是开发电脑。本地工程未开启 HTTP 网络例外；使用项目 HTTPS 入口。业务登录和推送尚未实现；应用已在前台持续监听位置，地图会显示蓝点、精度圈和朝向标。位置能力仍不提供后台定位，日历、推荐和 Agent 尚未接入位置消费，页面大部分是明确标注的样例。
+该地址是共享测试后端，会随 main 更新。APP 内 localhost 指手机自身，不是开发电脑。本地工程未开启 HTTP 网络例外；使用项目 HTTPS 入口。真实业务能力以配套后端的迁移和配置为准。定位按应用开关前台监听，地图、推荐与 Agent 可消费已授权位置；不提供后台定位。通知仅提供应用内消息和 Android 本地提醒，不能将本地构建成功作为实际通知已送达的证据。
 
 ```bash
 cd frontend

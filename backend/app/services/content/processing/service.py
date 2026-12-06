@@ -380,7 +380,10 @@ class Processor:
         try:
             output, usage = await asyncio.wait_for(self.model.extract(source), self.model.timeout)
             phase = "parse_output"
-            if getattr(self.model, "splits_events", False):
+            if getattr(self.model, "classifies_content", False):
+                phase = "validate_classification_evidence"
+                result = self.model.validate_output(output, source)
+            elif getattr(self.model, "splits_events", False):
                 from app.services.content.splitting.contract import SplitSelection, validate_split
 
                 phase = "validate_split_evidence"
@@ -394,7 +397,9 @@ class Processor:
                 candidate = convert_selection(selection, source)
             else:
                 candidate = Candidate.model_validate_json(output)
-            if not getattr(self.model, "splits_events", False):
+            if not getattr(self.model, "splits_events", False) and not getattr(
+                self.model, "classifies_content", False
+            ):
                 phase = "validate_evidence"
                 proposed = validate_candidate(candidate, source)
                 phase = "resolve_location"

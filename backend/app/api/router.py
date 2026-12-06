@@ -13,9 +13,15 @@ from app.api.favorites.router import router as favorites_router
 from app.api.feedback.router import router as feedback_router
 from app.api.health.router import router as health_router
 from app.api.locations.router import router as locations_router
+from app.api.notifications.router import router as notifications_router
+from app.api.preferences.router import router as preferences_router
 from app.api.profile.router import router as profile_router
+from app.api.recommendations.router import router as recommendations_router
 
 router = APIRouter()
+router.include_router(preferences_router)
+router.include_router(recommendations_router)
+router.include_router(notifications_router)
 router.include_router(content_router)
 router.include_router(auth_router)
 router.include_router(favorites_router)

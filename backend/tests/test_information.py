@@ -373,6 +373,12 @@ def test_information_service_has_only_registered_business_adapters():
     # backend/app/api/profile/API.md，地图见 backend/app/api/locations/API.md，
     # 兴趣广场见 backend/app/api/content_feed/API.md）；内部采集接口不对外注册。
     assert paths == {
+        "/preferences/me",
+        "/recommendations",
+        "/notifications",
+        "/notifications/sync",
+        "/notifications/reminder-plan",
+        "/notifications/{identity}/read",
         "/test/hello",
         "/content/articles",
         "/content/activities",

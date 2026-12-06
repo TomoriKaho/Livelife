@@ -133,6 +133,8 @@ npm run preview
 
 ## 目录与模块
 
+账号偏好、首次引导、推荐与 Android 本地提醒见[个性化与提醒验收](src/pages/more/README.md#个性化与提醒验收)。消息入口为顶部铃铛；网页仅应用内通知，本期不提供远程系统推送。
+
 兴趣广场的真实内容查询和原文阅读见[页面说明](src/pages/interests/README.md)，API 调用见[请求模块](src/api/README.md#兴趣广场内容)。
 
 地图、日历及收藏的真实活动共用[活动详情](src/pages/detail/README.md)，其中维护公开读取、错误状态、返回上下文及专项验收步骤。
