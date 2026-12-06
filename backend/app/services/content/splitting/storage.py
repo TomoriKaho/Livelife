@@ -38,7 +38,14 @@ def normalize_source(source):
 
 
 def source_hash(source):
-    return digest(source.model_dump(mode="json", exclude={"fetched_at", "raw_payload"}))
+    data = source.model_dump(mode="json", exclude={"fetched_at", "raw_payload"})
+    if source.raw_payload.get("poster_evidence"):
+        media = source.raw_payload["poster_evidence"]
+        # Recognition updates are not a changed publisher snapshot. The task itself
+        # still hashes every OCR version and result; original input ordering matters.
+        data["content"] = media["body"]
+        data["poster_assets"] = [image["sha256"] for image in media["images"]]
+    return digest(data)
 
 
 def context(session, source):
@@ -271,6 +278,8 @@ def apply(session, job, source, result):
             offset = source.content.index(common["body_quote"])
             proof["shared_context"]["source_span"] = [offset, offset + len(common["body_quote"])]
         link = session.get(ActivitySource, (record_id, article.id))
+        if proposal.get("media_evidence"):
+            proof["media_evidence"] = proposal["media_evidence"]
         if link is None:
             session.add(
                 ActivitySource(

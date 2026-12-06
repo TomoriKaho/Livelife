@@ -59,7 +59,7 @@ uv run --locked python -m app.services.ingestion.official_events \
 
 [`official_events.json`](../ingestion/official_events.json) 保存人工选定的 11 个原文链接，来自三个直接信源，活动日期为 2026-11-07 至 2026-11-18。这是可重复采集的首批 URL 清单，不是账号历史发现或持续自动更新服务。可通过 `--manifest` 传入同格式清单，每批最多 20 篇；每页最多重试三次，有超时、失败报告和请求间隔。失败时保留本地快照并停止本批入库，不用示例填补。别名无法唯一匹配时停止导入，需核对地点；不能由模型猜坐标。
 
-原始 HTML 按 SHA-256 保存到被忽略的 `.local/official-events/`，结构化记录保留 URL、采集时间、解析器版本、时间/地点证据和 HTML 摘要。可重放相同记录；数据库保留稳定 UUID，原始快照留在开发磁盘。`pku-official-v2` 兼容图书馆“地 点”字段，并在事实摘录后保留官网文章容器内的纯文本，包括主讲人、摘要及参与说明；导航、页脚、脚本和样式不进入正文。`raw_payload.text_scope` 区分已提取文章容器与仅有事实摘录的旧布局，图片和二维码内容仍需另行核验，不能声称完整读取。完整网页不直接渲染到前端。当前每篇选定文章只有一个活动，来源 ID 为 `文章标识:event:1`；该规则采集模式不拆分合集；多活动可显式采用下文的 Agent 自动拆分流程。取消活动识别、通用历史版本库和增量调度仍待后续任务。
+原始 HTML 按 SHA-256 保存到被忽略的 `.local/official-events/`，结构化记录保留 URL、采集时间、解析器版本、时间/地点证据和 HTML 摘要。可重放相同记录；数据库保留稳定 UUID，原始快照留在开发磁盘。`pku-official-v2` 兼容图书馆“地 点”字段，并在事实摘录后保留官网文章容器内的纯文本，包括主讲人、摘要及参与说明；导航、页脚、脚本和样式不进入正文。`raw_payload.text_scope` 区分已提取文章容器与仅有事实摘录的旧布局，此文本采集入口不识别图片和二维码；获准海报需显式走[海报识别流程](posters/README.md)，不能把文本采集当作完整图片读取。完整网页不直接渲染到前端。当前每篇选定文章只有一个活动，来源 ID 为 `文章标识:event:1`；该规则采集模式不拆分合集；多活动可显式采用下文的 Agent 自动拆分流程。取消活动识别、通用历史版本库和增量调度仍待后续任务。
 
 活动时间按北京时间解析，发布时刻不从不可靠的 CMS 元数据猜测，缺失结束时间保留 null。已结束活动仍可按历史窗口查看；地图默认只显示今天至后天尚未结束的活动。地点关联沿用统一目录，新增的“智华楼”“四元厅”别名依据[数学学院原文](https://math.pku.edu.cn/kxyj/xsbg/tlb/dynamicsystems/26997626f8f14730bae48d04c3630ac4.htm)中“智华楼四元厅-224,225室”的明确对应关系，保持建筑级精度。
 
@@ -134,7 +134,7 @@ const response = await fetch('/events/nearby', {
 
 ### 自采公众号原文
 
-用可见浏览器打开 `https://mp.weixin.qq.com/s/<article-id>` 格式的公开原文，确认正文可见。从 `backend` 目录在已打开该文章标签页的 Playwright CLI 会话中运行以下命令。脚本读取文章文本、标题、发布账号和可解析的发布时间，并记录实际抓取时间。遇到验证页或正文缺失会停止导出。图片及图片中的文字需另行处理。
+用可见浏览器打开 `https://mp.weixin.qq.com/s/<article-id>` 格式的公开原文，确认正文可见。从 `backend` 目录在已打开该文章标签页的 Playwright CLI 会话中运行以下命令。脚本读取文章文本、标题、发布账号和可解析的发布时间，并记录实际抓取时间。遇到验证页或正文缺失会停止导出。图片另按[海报识别流程](posters/README.md)显式导入，不把公众号文本导出当作 OCR。
 
 ```bash
 umask 077
@@ -175,7 +175,7 @@ uv run --locked python -m app.content_demo --wechat-json /tmp/wechat-article.jso
 
 在独立开发库设置 `DATABASE_URL` 并执行 `uv run --locked alembic upgrade head`。需要地图地点匹配时按本文件前文导入地点目录。模型沿用 `AGENT_LLM_BASE_URL`、`AGENT_LLM_API_KEY`、`AGENT_LLM_MODEL`、`AGENT_LLM_REASONING_EFFORT` 和 `AGENT_LLM_TIMEOUT_SECONDS`；密钥只在服务端环境或被忽略的 backend/.env。端点须支持非流式 `/chat/completions` 和 `response_format=json_object`，不支持时明确失败，不静默换模型。
 
-以下命令在 backend 执行。`articles.json` 是一个 `InformationInput` 对象或最多 100 条的数组，包含标题、正文、平台、稳定来源 ID、原文链接、发布方、获取时间及可用的发布时间。仅提交允许处理的公开原文或合成样本。文件不能包含凭据或私人数据；真实冷启动文章保存在仓库外，不作为测试 fixture 提交。图片里的文字尚未识别时需人工检查，纯图片文章不能用空正文冒充已完整提取。
+以下命令在 backend 执行。`articles.json` 是一个 `InformationInput` 对象或最多 100 条的数组，包含标题、正文、平台、稳定来源 ID、原文链接、发布方、获取时间及可用的发布时间。仅提交允许处理的公开原文或合成样本。文件不能包含凭据或私人数据；真实冷启动文章保存在仓库外，不作为测试 fixture 提交。图片内容通过[海报识别流程](posters/README.md)处理；尚未识别时需核验，纯图片文章不要在此文本入口用空正文冒充已完整提取。
 
 ```bash
 uv run --locked python -m app.services.content.processing submit /absolute/path/articles.json
@@ -308,7 +308,7 @@ uv run --locked python -m app.services.content.splitting list
 
 预期两条独立活动：讲座有明确起止时刻但无地图地点；音乐分享只有日期、线上参与且结束时间未知。二者各有 UUID 和本场证据，原文只作为一篇文章提供；重复输入不增条。修改原文并推进实际获取时间后再次 submit，由 Agent 对账，不使用数组位置匹配。更多含公共场次、更新和歧义的固定输入及真实模型验收操作见[评测说明](../../../evaluation/README.md#活动拆分真实模型验收)。
 
-官网显式采集可加 `--write --agent`：它读取文章容器原文，不要求先解析到单个活动的固定时间/地点标签；缺标题或正文容器则失败，不用导航/页脚凑正文。纯图片、二维码和容器外的内容不视为已读。离线重放可用 `--import-records`，旧文件若仅含 event_excerpt 就不具备完整拆分依据，应重新采集完整文章。
+官网显式采集可加 `--write --agent`：它读取文章容器原文，不要求先解析到单个活动的固定时间/地点标签；缺标题或正文容器则失败，不用导航/页脚凑正文。此命令仍只读文本，纯图片、二维码和容器外内容不视为已读；含重要海报的文章使用[海报识别流程](posters/README.md)，其中正文可为空，图片证据单独保留。离线重放可用 `--import-records`，旧文件若仅含 event_excerpt 就不具备完整拆分依据，应重新采集完整文章。
 
 ```bash
 uv run --locked python -m app.services.ingestion.official_events --write --agent
