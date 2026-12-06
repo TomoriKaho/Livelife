@@ -306,7 +306,7 @@ class AndroidActions:
             force=True,
         )
 
-    def reconcile_android(self):
+    def reconcile_android(self, pulls):
         if not self.android_enabled:
             return
         snapshot = self.rpc({"op": "snapshot"})
@@ -339,8 +339,6 @@ class AndroidActions:
                         "generation": self.generation,
                     }
                 )
-        pulls = self.github.call(f"/repos/{self.repo}/pulls?state=open&per_page=100")
         for pr in pulls:
-            if pr["head"]["repo"]["full_name"] == self.repo:
-                self.sync_android(pr["head"]["ref"], pr["head"]["sha"])
+            self.sync_android(pr["head"]["ref"], pr["head"]["sha"])
         self.sync_android("main")

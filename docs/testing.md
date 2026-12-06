@@ -165,6 +165,7 @@ versionCode / APK SHA-256：
 | 分级楼层与教室资料 | [室内资料及验证](../frontend/src/pages/map/MODELING.md#分级室内资料)；`npm run test:indoor`，历史图与实地现状、图面坐标与地理精度分别核对 |
 | 用户反馈 | [前端提交与失败重试](../frontend/src/pages/more/README.md#用户反馈提交与验收)、[本人历史与进度](../frontend/src/pages/more/README.md#我的反馈历史与进度)、[后端维护与独立数据库测试](../backend/README.md#用户反馈维护)；真实联调与浏览器替身结果分别记录 |
 | 前台定位平台适配 | [平台定位说明](../frontend/src/platform/README.md#前台定位)；网页分别验证允许、拒绝、关闭位置服务/超时、路由切换后的位置更新与地图手动居中；Android 粗略位置及持续监听待实机验证 |
+| PR 预览打开、关闭和重开 | [生命周期控制回归](../deploy/tests/README.md#后端与网页环境回归)，合入 main 后另核对通知、控制运行和同一条 PR 评论 |
 | 部署、网关、队列和 SSH | [部署工具测试](../deploy/tests/README.md) |
 
 ## 历史验证证据
