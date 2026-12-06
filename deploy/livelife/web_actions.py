@@ -173,6 +173,18 @@ class WebActions:
         return self.sync_web(run['head_branch'], run['head_sha'], manifest, bundle,
                              int(run['id']) * 1000 + int(run.get('run_attempt', 1)))
 
+    def open_preview_prs(self):
+        page = 1
+        while True:
+            pulls = self.github.call(f'/repos/{self.repo}/pulls?state=open&per_page=100&page={page}')
+            for pr in pulls:
+                head = pr['head']
+                if (head.get('repo') or {}).get('full_name') == self.repo and head['ref'] != 'main':
+                    yield pr
+            if len(pulls) < 100:
+                return
+            page += 1
+
     def reconcile_web(self):
         snapshot = self.rpc({'op': 'snapshot'})
         for env in snapshot.get('web_environments', []):

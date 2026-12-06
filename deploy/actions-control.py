@@ -223,9 +223,14 @@ class Controller(AndroidActions, RemoteActions, WebActions):
                 # API failures stop reconciliation, never imply all PRs closed.
                 if self.pr(number)["state"] != "open":
                     self.release(ref["owner"])
+        pulls = list(self.open_preview_prs()) if self.web_enabled or self.android_enabled else []
         if self.web_enabled:
+            active = {env.get("pr") for env in snapshot.get("web_environments", []) if not env.get("closed")}
+            for pr in pulls:
+                if pr["number"] not in active:
+                    self.sync_web(pr["head"]["ref"], pr["head"]["sha"], renew=False)
             self.reconcile_web()
-        self.reconcile_android()
+        self.reconcile_android(pulls)
         self.summary(self.rpc({"op": "collect"}))
 
 
@@ -341,9 +346,64 @@ class Controller(AndroidActions, RemoteActions, WebActions):
             return current['instance']
         return target
 
+    def lifecycle_completed(self, notification):
+        run = self.github.call(f"/repos/{self.repo}/actions/runs/{int(notification['id'])}")
+        title = re.fullmatch(r"Preview PR ([1-9][0-9]*)", run.get("display_title", ""))
+        if (not title or run.get("name") != "PR preview notice"
+                or run.get("path") != ".github/workflows/pr-preview-notice.yml"
+                or run.get("event") != "pull_request" or run.get("conclusion") != "success"
+                or (run.get("repository") or {}).get("full_name") != self.repo
+                or (run.get("head_repository") or {}).get("full_name") != self.repo):
+            return self.summary({"status": "skipped", "reason": "invalid lifecycle notification"})
+
+        # The title is only a lookup hint. Bind it to GitHub's run and current PR.
+        number = int(title[1])
+        associated = run.get("pull_requests") or []
+        if associated and not any(p["number"] == number for p in associated):
+            return self.summary({"status": "skipped", "reason": "unrelated PR"})
+        pr = self.pr(number)
+        head = pr["head"]
+        branch = head["ref"]
+        if (pr["number"] != number or (pr["base"].get("repo") or {}).get("full_name") != self.repo
+                or (head.get("repo") or {}).get("full_name") != self.repo
+                or branch == "main" or branch != run["head_branch"] or sha(head["sha"]) != run["head_sha"]):
+            return self.summary({"status": "superseded", "reason": "PR source or head changed"})
+
+        # Order mutations by the original notice, even if its callback arrives late.
+        self.generation = int(run["id"]) * 1000 + int(run.get("run_attempt", 1))
+        if pr["state"] == "open":
+            if self.web_enabled:
+                self.sync_web(branch, head["sha"])
+            if self.android_enabled:
+                self.sync_android(branch, head["sha"])
+            return
+        if pr["state"] != "closed":
+            raise ValueError("unexpected PR state")
+        if self.android_enabled:
+            self.summary(self.rpc({"op": "apk_release", "environment": f"pr-{number}", "generation": self.generation}))
+        if self.web_enabled:
+            key = web_environment(branch)
+            prior = self.rpc({"op": "web_lookup", "environment": key})
+            # A new PR can reuse the same branch environment. Duplicate closes must
+            # also preserve last_build, which the registry uses to restore a reopen.
+            query = urllib.parse.urlencode({"head": self.repo.split("/")[0] + ":" + branch, "state": "open"})
+            if (not prior.get("closed") and prior.get("pr") in (None, number)
+                    and (prior.get("pr") == number or prior.get("source_sha") in (None, head["sha"]))
+                    and not self.github.call(f"/repos/{self.repo}/pulls?{query}")):
+                self.summary(self.rpc({"op": "web_release", "environment": key, "generation": self.generation}))
+        self.release(f"pr:{number}")
+        self.release(f"frontend:{number}")
+        if self.web_enabled:
+            self.preview_comment(number, {"status": "released"})
+        else:
+            self.github.comment(number, "PR 已关闭，已释放此 PR 的后端保留记录和前端绑定。")
+        self.summary(self.rpc({"op": "collect"}))
+
     def handle(self, event_name, event):
         if event_name == "workflow_run":
             run = event["workflow_run"]
+            if run.get("name") == "PR preview notice":
+                return self.lifecycle_completed(run)
             if run.get("name") in REQUESTS:
                 result = self.remote_completed(run)
                 if self.android_enabled and getattr(self, "course_checked_run", None) == (run["id"], run.get("run_attempt", 1), run["head_sha"]):
@@ -387,49 +447,6 @@ class Controller(AndroidActions, RemoteActions, WebActions):
                 return result
         if event_name == "workflow_dispatch":
             return self.manual(event["inputs"])
-        if event_name == "pull_request_target":
-            pr = self.pr(event["number"])
-            if pr["head"]["repo"]["full_name"] != self.repo:
-                return self.summary({"status": "skipped", "reason": "fork"})
-            if pr["state"] == "open":
-                if self.web_enabled:
-                    self.sync_web(pr["head"]["ref"], pr["head"]["sha"])
-                if self.android_enabled:
-                    self.sync_android(pr["head"]["ref"], pr["head"]["sha"])
-                return
-                return
-            if pr["state"] == "closed":
-                if self.android_enabled:
-                    self.summary(
-                        self.rpc(
-                            {
-                                "op": "apk_release",
-                                "environment": f"pr-{event['number']}",
-                                "generation": self.generation,
-                            }
-                        )
-                    )
-                if self.web_enabled:
-                    self.summary(
-                        self.rpc(
-                            {
-                                "op": "web_release",
-                                "environment": web_environment(pr["head"]["ref"]),
-                                "generation": self.generation,
-                            }
-                        )
-                    )
-                self.release("pr:" + str(event["number"]))
-                self.release("frontend:" + str(event["number"]))
-                if self.web_enabled:
-                    self.preview_comment(event["number"], {"status": "released"})
-                else:
-                    self.github.comment(
-                        event["number"],
-                        "PR 已关闭，已释放此 PR 的后端保留记录和前端绑定。\n\n"
-                        "其他前端仍引用的固定版本继续保留；无引用版本经过一小时后回收。重新打开后重新检查、部署。",
-                    )
-            return self.summary(self.rpc({"op": "collect"}))
         if event_name == "delete":
             if event["ref_type"] == "branch":
                 if self.web_enabled and event["ref"] != "main":

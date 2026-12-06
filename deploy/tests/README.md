@@ -87,6 +87,8 @@ GitHub Runner；通过后才提交课程机任务，后者保留普通回归、�
 
 工具不依赖业务后端即可检查引用与环境管理。先按[部署工具检查](#后端部署工具检查)安装依赖并运行完整测试。Supervisor 集成测试需要本地 Unix socket 权限；没有安装 Supervisor 时该项明确 skip，不能当成通过。
 
+运行 `python3 -m unittest discover -s deploy/tests -p test_preview_lifecycle.py -v`，用 GitHub 元数据替身和本地注册表核对通知归属、当前 PR 状态、重复关闭后的重开、过时 SHA、fork 及缺失通知的定时恢复。
+
 完整测试同时覆盖网页环境：双分支及 PR 别名、固定配对、前后端完成顺序、后端-only 复用 main、分支选择迁移、到期/关闭/重开、旧任务晚到、配额、非法产物、候选持久引用及真实 SIGKILL 后恢复。前端执行 `node --test scripts/*.test.mjs`，验证配置校验、加载失败和旧 HTML/新配置不匹配；原有地图与页面行为测试一起运行。测试的 Node 条件见[前端 README](../../frontend/README.md#运行环境与安装)。
 
 实际 HTTPS 网页还须检查无需 key 直接访问、缓存与 gzip、刷新/哈希路由、2D/3D 地图、字体/图片/许可证，以及 hello 响应的后端 SHA。部署启用情况和剩余验收以 [启用证据](../../docs/deployment.md#当前实施状态) 为准。另一名成员在 PR 记录版本、步骤和结果，AI 自查不替代正式评审。
