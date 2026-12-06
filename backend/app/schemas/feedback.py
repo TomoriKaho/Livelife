@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
@@ -24,3 +24,15 @@ class FeedbackReceipt(BaseModel):
 
     id: UUID
     submitted_at: datetime
+
+
+class FeedbackDetail(FeedbackReceipt):
+    content: str
+    status: Literal["pending", "processing", "resolved", "closed"]
+    public_note: str | None
+    updated_at: datetime | None
+
+
+class FeedbackPage(BaseModel):
+    items: list[FeedbackDetail]
+    next_offset: int | None

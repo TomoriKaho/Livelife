@@ -1,13 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.accounts.router import get_current_user
 from app.db.dependencies import get_session
-from app.db.models import User
-from app.schemas.feedback import FeedbackReceipt, FeedbackSubmission
+from app.db.models import User, UserFeedback
+from app.schemas.feedback import FeedbackDetail, FeedbackPage, FeedbackReceipt, FeedbackSubmission
 from app.services.feedback.service import FeedbackError, submit_feedback
 
 
@@ -18,6 +22,16 @@ class FeedbackRoute(APIRoute):
         async def guarded(request: Request):
             try:
                 return await handler(request)
+            except RequestValidationError as error:
+                # Reuse the application's sanitized validation response (no submitted input).
+                response = await request.app.exception_handlers[RequestValidationError](
+                    request, error
+                )
+                response.headers["Cache-Control"] = "no-store"
+                return response
+            except HTTPException as error:
+                error.headers = {**(error.headers or {}), "Cache-Control": "no-store"}
+                raise
             except SQLAlchemyError:
                 # Include authentication/database dependency failures, not only writes.
                 # Never expose SQL parameters (feedback text) in responses or logs.
@@ -31,6 +45,61 @@ class FeedbackRoute(APIRoute):
 
 
 router = APIRouter(prefix="/feedback", tags=["feedback"], route_class=FeedbackRoute)
+
+
+@router.get(
+    "",
+    response_model=FeedbackPage,
+    responses={
+        401: {"description": "Authentication required"},
+        503: {"description": "Persistence unavailable"},
+    },
+)
+def history(
+    response: Response,
+    limit: int = Query(20, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> FeedbackPage:
+    response.headers["Cache-Control"] = "no-store"
+    rows = list(
+        session.scalars(
+            select(UserFeedback)
+            .where(UserFeedback.user_id == user.id)
+            .order_by(UserFeedback.submitted_at.desc(), UserFeedback.id.desc())
+            .offset(offset)
+            .limit(limit + 1)
+        )
+    )
+    return FeedbackPage(
+        items=[FeedbackDetail.model_validate(row) for row in rows[:limit]],
+        next_offset=offset + limit if len(rows) > limit else None,
+    )
+
+
+@router.get(
+    "/{feedback_id}",
+    response_model=FeedbackDetail,
+    responses={
+        401: {"description": "Authentication required"},
+        404: {"description": "Feedback not found"},
+        503: {"description": "Persistence unavailable"},
+    },
+)
+def detail(
+    feedback_id: UUID,
+    response: Response,
+    user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> FeedbackDetail:
+    response.headers["Cache-Control"] = "no-store"
+    row = session.scalar(
+        select(UserFeedback).where(UserFeedback.id == feedback_id, UserFeedback.user_id == user.id)
+    )
+    if row is None:
+        raise HTTPException(404, "Feedback not found")
+    return FeedbackDetail.model_validate(row)
 
 
 @router.post(
