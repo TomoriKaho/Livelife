@@ -399,6 +399,7 @@ def test_information_service_has_only_registered_business_adapters():
         "/auth/login",
         "/auth/me",
         "/auth/logout",
+        "/auth/password",
         "/profile/interests",
         "/profile/me",
         "/locations/activities",

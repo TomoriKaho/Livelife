@@ -14,7 +14,13 @@ from app.db.models.accounts import EmailVerificationCode, User, UserSession
 from app.db.models.profile import UserInterest, UserProfile
 from app.db.session import Database
 from app.main import app
-from app.services.accounts.auth import TEST_USER_EMAIL, code_digest, token_digest, utcnow
+from app.services.accounts.auth import (
+    TEST_USER_EMAIL,
+    code_digest,
+    token_digest,
+    utcnow,
+    verify_password,
+)
 
 BACKEND = Path(__file__).resolve().parents[1]
 TEST_CODE = "123456"
@@ -374,3 +380,89 @@ async def test_delete_account_requires_password_and_removes_account(
         assert (
             await client.post("/auth/email-codes", json={"email": "gone@pku.edu.cn"})
         ).status_code == 202
+
+
+@pytest.mark.anyio
+async def test_change_password_requires_current_password_and_revokes_other_sessions(
+    client: httpx.AsyncClient, database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AUTH_TEST_LOGIN_ENABLED", "false")
+    with patch("app.services.accounts.auth.send_verification_email"):
+        await client.post("/auth/email-codes", json={"email": "rotate@pku.edu.cn"})
+    with database.session_factory() as session:
+        code = session.scalar(select(EmailVerificationCode))
+        assert code is not None
+        code.code_hash = code_digest(TEST_CODE, code.salt)
+        session.commit()
+
+    registered = await client.post(
+        "/auth/register",
+        json={"email": "rotate@pku.edu.cn", "code": TEST_CODE, "password": "StrongPassword123"},
+    )
+    assert registered.status_code == 201
+    current = registered.json()["access_token"]
+    other = (
+        await client.post(
+            "/auth/login",
+            json={"email": "rotate@pku.edu.cn", "password": "StrongPassword123", "remember": True},
+        )
+    ).json()["access_token"]
+    headers = {"Authorization": f"Bearer {current}"}
+
+    assert (
+        await client.post(
+            "/auth/password",
+            json={"current_password": "x", "new_password": "AnotherPassword123"},
+        )
+    ).status_code == 401
+    wrong = await client.post(
+        "/auth/password",
+        headers=headers,
+        json={"current_password": "WrongPassword123", "new_password": "AnotherPassword123"},
+    )
+    assert wrong.status_code == 400
+    assert (await client.get("/auth/me", headers=headers)).status_code == 200
+    assert (
+        await client.post(
+            "/auth/password",
+            headers=headers,
+            json={"current_password": "StrongPassword123", "new_password": "short"},
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/auth/password",
+            headers=headers,
+            json={"current_password": "StrongPassword123", "new_password": "StrongPassword123"},
+        )
+    ).status_code == 422
+    with database.session_factory() as session:
+        user = session.scalar(select(User).where(User.email == "rotate@pku.edu.cn"))
+        assert user is not None
+        assert verify_password("StrongPassword123", user.password_hash)
+
+    changed = await client.post(
+        "/auth/password",
+        headers=headers,
+        json={"current_password": "StrongPassword123", "new_password": "AnotherPassword123"},
+    )
+    assert changed.status_code == 204
+    assert (await client.get("/auth/me", headers=headers)).status_code == 200
+    assert (
+        await client.get("/auth/me", headers={"Authorization": f"Bearer {other}"})
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/auth/login", json={"email": "rotate@pku.edu.cn", "password": "StrongPassword123"}
+        )
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/auth/login", json={"email": "rotate@pku.edu.cn", "password": "AnotherPassword123"}
+        )
+    ).status_code == 200
+    with database.session_factory() as session:
+        user = session.scalar(select(User).where(User.email == "rotate@pku.edu.cn"))
+        assert user is not None
+        assert verify_password("AnotherPassword123", user.password_hash)
+        assert not verify_password("StrongPassword123", user.password_hash)

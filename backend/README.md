@@ -42,7 +42,9 @@ uv lock --check
 
 测试默认把临时数据库放在 `backend/.pytest_cache/tmp/` 下，每次运行使用独立子目录，避免 Windows 全局 `Temp/pytest-of-<用户名>` 的权限问题及并行运行互相清理。该目录已被 Git 忽略，测试产物会保留在对应子目录中供排查。显式传入 `--basetemp` 或设置 `PYTEST_DEBUG_TEMPROOT` 时沿用调用方的配置。
 
-测试覆盖账号验证码、注册登录、会话撤销与有效期、Agent 账户鉴权、归属、用户额度、流式撤销、上游异常终态（无 `[DONE]` 的 EOF、长度截断等）与 `client_request_id` 幂等重放/原地重试、hello、CORS、健康检查、开发启动，以及信息系统的迁移和数据行为。默认测试使用独立 SQLite，不启动 PostgreSQL；另检查 PostgreSQL 离线迁移 SQL。可用 `uv run --locked --group local-db pytest --local-postgres` 验证真实本地 PostgreSQL 的迁移、写入、重启保留与进程停止。账号 SMTP 使用测试替身；真实 SMTP 投递需在目标环境配置并单独验收。
+测试覆盖账号验证码、注册登录、修改密码、会话撤销与有效期、Agent 账户鉴权、归属、用户额度、流式撤销、上游异常终态（无 `[DONE]` 的 EOF、长度截断等）与 `client_request_id` 幂等重放/原地重试、hello、CORS、健康检查、开发启动，以及信息系统的迁移和数据行为。默认测试使用独立 SQLite，不启动 PostgreSQL；另检查 PostgreSQL 离线迁移 SQL。可用 `uv run --locked --group local-db pytest --local-postgres` 验证真实本地 PostgreSQL 的迁移、写入、重启保留与进程停止。账号 SMTP 使用测试替身；真实 SMTP 投递需在目标环境配置并单独验收。
+
+改密专项运行 `uv run pytest tests/test_accounts.py tests/test_password_change.py tests/test_agent_auth.py`，覆盖权限、旧/新密码、失败回滚、业务历史保留和 Agent 流撤销。加 `--local-postgres` 并安装 `local-db` 组可验证同/不同会话并发改密及登录与改密的串行化；默认跳过这三项真实锁测试，不把 SQLite 结果作为 PostgreSQL 并发证据。行为契约见[修改密码 API](app/api/accounts/API.md#post-authpassword修改密码)，浏览器步骤见[个人页](../frontend/src/pages/more/README.md#修改密码验收)。
 
 进程停止检查捕获运行中的 PostgreSQL 进程对象，在退出数据库上下文后最多等待 10 秒，确认进程退出且 `postmaster.pid` 已清除；避免 `pg_ctl` 返回与操作系统回收进程之间的短暂时差造成偶发失败。超时仍使测试失败，不通过跳过停止检查或自动重试整个测试掩盖进程残留。
 
@@ -177,7 +179,7 @@ uv run --locked --group local-db python -m app.dev --port 18000 --reload
 
 - `app/main.py`：创建应用、生命周期和 CORS；`app/api/router.py`：统一注册账号、Agent、hello 和健康检查 router。
 - `app/dev.py`、`app/db/local.py`：本地开发启动入口、专属 PostgreSQL 生命周期和自动迁移；预览受信启动器准备测试库后仍运行 `app.main:app`。
-- `app/api/`：按模块组织路由包，`accounts/` 提供校园邮箱注册、登录、登出和当前用户查询，`agent/` 提供账户所属会话与对话；模块 `API.md` 维护契约；`app/schemas/`：Pydantic 请求与响应模型。
+- `app/api/`：按模块组织路由包，`accounts/` 提供校园邮箱注册、登录、修改密码、登出和当前用户查询，`agent/` 提供账户所属会话与对话；模块 `API.md` 维护契约；`app/schemas/`：Pydantic 请求与响应模型。
 - `app/core/`：配置；`app/db/`：Engine、Session 工厂、UTC 时间类型及请求依赖；`app/db/models/`：共享 ORM Base 与信息模型。
 - `app/services/`：按业务域组织服务用例，`content/` 实现信息汇总和提供，`ingestion/` 定义信源适配协议；`app/repositories/sql/`：集中信息查询与原子写入。
 - `alembic.ini`、`migrations/`：迁移配置、环境与版本脚本，导入完整模型 metadata。

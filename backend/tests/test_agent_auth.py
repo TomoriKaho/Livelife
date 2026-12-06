@@ -250,6 +250,74 @@ async def test_stream_revocation_stops_upstream_and_settles_budget(tmp_path, mon
         database.close()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("keep_stream", [True, False])
+async def test_password_change_preserves_current_agent_and_cancels_other_stream(
+    tmp_path, monkeypatch, keep_stream
+):
+    app, database = make_api_app(tmp_path, monkeypatch, model=True)
+    user_id, account = add_account(database.session_factory)
+    with database.session_factory() as db:
+        other, _ = login_session(db, db.get(User, user_id), False)
+    changer = account if keep_stream else other
+    ended = []
+
+    async def completion(*args, **kwargs):
+        try:
+            yield "first", None
+            changed = await client.post(
+                "/auth/password",
+                headers=headers(changer),
+                json={
+                    "current_password": "test-only-password",
+                    "new_password": "test-updated-password",
+                },
+            )
+            assert changed.status_code == 204
+            if not keep_stream:
+                # The guard must close a stalled provider without waiting for a chunk.
+                await asyncio.sleep(3)
+            yield "after-password-change", None
+        finally:
+            ended.append(True)
+
+    monkeypatch.setattr("app.api.agent.router.stream_completion", completion)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            created = (await client.post("/agent/sessions", headers=headers(account))).json()
+            response = await client.post(
+                "/agent/messages/stream",
+                headers=headers(account, created["session_token"]),
+                json={"content": "retain history", "client_request_id": str(uuid4())},
+            )
+            assert "first" in response.text
+            if keep_stream:
+                assert "after-password-change" in response.text and "event: done" in response.text
+                assert "authentication_required" not in response.text
+            else:
+                assert "after-password-change" not in response.text
+                assert (
+                    "authentication_required" in response.text
+                    and "event: done" not in response.text
+                )
+            assert ended == [True]
+            assert (await client.get("/auth/me", headers=headers(changer))).status_code == 200
+            old = other if keep_stream else account
+            assert (await client.get("/auth/me", headers=headers(old))).status_code == 401
+            history = await client.get(
+                "/agent/sessions/current", headers=headers(changer, created["session_token"])
+            )
+            assert history.status_code == 200 and "retain history" in history.text
+        with database.session_factory() as db:
+            assert db.get(AgentSession, UUID(created["session_id"])) is not None
+            usage = db.get(AgentUserUsage, user_id)
+            assert usage.active_request_id is None and usage.tokens_reserved == 0
+    finally:
+        database.close()
+
+
 def test_budget_rate_and_active_request_follow_user_across_sessions(tmp_path, monkeypatch):
     _, database = make_api_app(tmp_path, monkeypatch)
     factory = database.session_factory
