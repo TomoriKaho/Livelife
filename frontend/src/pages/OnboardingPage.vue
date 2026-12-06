@@ -15,24 +15,36 @@ export const pageMeta = {
 </script>
 
 <script setup>
-import { ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { safeReturnTo } from '../api/auth';
+import { authState, readAuthToken, safeReturnTo } from '../api/auth';
 import AccountStep from './onboarding/AccountStep.vue';
 import PersonalizationSettings from './more/PersonalizationSettings.vue';
 import { refreshPreferences } from '../state/preferences';
 const router = useRouter(), route = useRoute();
 // 只回跳本站“我的”系列目标；外链、协议相对地址等一律回落到地图。
-const destination = safeReturnTo(route.query.returnTo) ?? '/map';
+const destination = computed(() => safeReturnTo(route.query.returnTo) ?? '/map');
 const step = ref(0), accountMode = ref('login'), flowError = ref('');
+let mounted = true;
+onBeforeUnmount(() => { mounted = false; });
+async function focusHeading() {
+  await nextTick();
+  if (!mounted) return;
+  const heading = document.getElementById('onboarding-title');
+  heading?.setAttribute('tabindex', '-1'); heading?.focus({ preventScroll: true });
+}
+onMounted(focusHeading);
+watch(step, focusHeading);
 async function onLogin(result) {
+  const revision = authState.revision, token = readAuthToken();
   flowError.value = '';
   if (result?.registered) { step.value = 1; return; }
   const prefs = await refreshPreferences();
+  if (!mounted || revision !== authState.revision || token !== readAuthToken()) return;
   if (prefs && !prefs.onboarding_completed) step.value = 1;
-  else { if (!prefs) flowError.value = '暂时无法读取引导状态，可在“我的”中补充偏好。'; void router.replace(destination); }
+  else { if (!prefs) flowError.value = '暂时无法读取引导状态，可在“我的”中补充偏好。'; void router.replace(destination.value); }
 }
-function finish() { void router.replace(destination); }
+function finish() { void router.replace(destination.value); }
 </script>
 
 <template>
@@ -43,7 +55,7 @@ function finish() { void router.replace(destination); }
         <p>选择可以跳过，也能以后在“我的”中修改。权限不会因完成引导而自动授权。</p>
         <PersonalizationSettings section="interests" onboarding @saved="finish" />
       </section>
-      <button v-if="destination !== '/map' && step === 0" class="cancel-login" type="button" @click="router.replace('/more')">暂不登录，返回“我的”</button>
+      <button v-if="destination !== '/map'" class="cancel-login" type="button" @click="router.replace('/more')">{{ step === 0 ? '暂不登录，返回“我的”' : '返回“我的”，稍后完成设置' }}</button>
       <p v-if="flowError" role="alert">{{ flowError }}</p>
     </div>
   </div>
