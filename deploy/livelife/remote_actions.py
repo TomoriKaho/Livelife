@@ -96,6 +96,9 @@ class RemoteActions:
                 return self.summary({"status": "skipped", "reason": "fork PR"})
         self.check_status(commit, component, "pending", "课程机排队、检查和构建中", run)
         checked = {**run, "conclusion": "failure"}
+        record_check = self.web_enabled or (
+            self.android_enabled and component == "frontend" and run["head_branch"] == "main"
+        )
         try:
             result = self.wait_build(
                 {
@@ -121,14 +124,14 @@ class RemoteActions:
                 commit, component, "success", "课程机检查、测试和构建通过", run
             )
             checked["conclusion"] = "success"
-            self.course_checked_run = (run["id"], run.get("run_attempt", 1), commit)
         except Exception as error:
             self.check_status(
                 commit, component, "failure", "课程机检查失败：" + str(error), run
             )
-            if self.web_enabled and self.context(run["head_branch"], commit):
+            if record_check and self.context(run["head_branch"], commit):
                 self.record_check(checked, component)
-                self.sync_web(run["head_branch"], commit)
+                if self.web_enabled:
+                    self.sync_web(run["head_branch"], commit)
             raise
         # Source can change or the PR can close while it waits in the queue.
         context = self.context(run["head_branch"], commit)
@@ -141,18 +144,16 @@ class RemoteActions:
             )
         generation = int(run["id"]) * 1000 + int(run.get("run_attempt", 1))
         if component == "frontend":
-            if not self.web_enabled:
-                return self.summary(
-                    {"status": "checked", "reason": "web publication switch disabled"}
-                )
-            self.record_check(checked, component)
-            return self.sync_web(
-                run["head_branch"],
-                commit,
-                manifest=result["result"],
-                generation=generation,
-                job=result["id"],
-            )
+            if record_check:
+                self.record_check(checked, component)
+            if self.web_enabled:
+                published = self.sync_web(run["head_branch"], commit, manifest=result["result"],
+                                          generation=generation, job=result["id"])
+            else:
+                published = self.summary({"status": "checked", "reason": "web publication switch disabled"})
+            self.sync_android(run["head_branch"], commit, generation, run["id"], run.get("run_attempt", 1),
+                              checked_frontend=commit)
+            return published
         if not result["result"]["available"]:
             return self.summary(
                 {"status": "checked", "reason": "backend entry not initialized"}
@@ -193,4 +194,6 @@ class RemoteActions:
             self.backend_web_completed(checked, deployment_failed=True)
             raise
         self.backend_web_completed(checked)
+        if deployed["status"] == "ready":
+            self.sync_android(run["head_branch"], commit, generation, run["id"], run.get("run_attempt", 1))
         return deployed

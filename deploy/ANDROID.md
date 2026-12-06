@@ -44,7 +44,9 @@ install-android-signer 通过既有受限 SSH，从课程机读取校验过的 J
 
 受信控制程序只从 main 检出。自动链路必须有经 GitHub 来源校验且真正通过的课程机构建结果；fork、旧提交、关闭 PR 和非法工作流不自动部署。手动控制也从 main 执行，client_ref 仅指定沙箱构建源码。
 
-公网机先持久化候选配置、versionCode 和 apk:ID 引用，再提交构建。重复通知复用有效记录；明确重跑/手动构建分配新版本。签名阶段在项目文件锁内串行执行，验证包名、versionCode、versionName、SDK、内置配置、大小、校验值和最终签名指纹。HTML/状态/二维码不缓存；APK 文件名不可变，提供下载类型与 Content-Disposition。
+main 前端发布和配对后端部署就绪都会触发一次核对；定时任务也能补上遗漏的回调。启用网页发布时，以当前 ready 网页的客户端 SHA 为候选，核对它与最新 main 的 frontend 目录一致，并等待已部署 staging 的 backend 目录匹配当前 main。后端独立更新时沿用已检查的前端 SHA。关闭网页发布时，控制器改读 main 最近一次课程机前端检查，只有成功记录可作为候选；这一路径的后端回调和定时补包需要公网控制程序支持 [web_lookup 的检查记录](CONTROL_API.md#网页控制接口)。旧版公网控制程序仍支持在前端检查刚通过时直接打包。
+
+公网机先持久化候选配置、versionCode 和 apk:ID 引用，再提交构建。main 自动回调、重跑请求及定时对账复用同一前端的有效包或在途任务；手动构建可分配新版本。签名阶段在项目文件锁内串行执行，验证包名、versionCode、versionName、SDK、内置配置、大小、校验值和最终签名指纹。HTML/状态/二维码不缓存；APK 文件名不可变，提供下载类型与 Content-Disposition。
 
 新包准备完成后，更新数据库候选和网关并提交；旧任务由 generation 和关闭墓碑拒绝。失败保留原 current 记录，候选标记失败。中断留下 pending 记录，两小时后恢复/清理释放它；文件删除在状态提交后执行，重复清理安全。关闭后 build-ID 状态仍可返回 released，手机据此禁用接口测试。
 

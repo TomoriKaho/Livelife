@@ -65,6 +65,10 @@ GitHub Runner；通过后才提交课程机任务，后者保留普通回归、�
 
 真实验收必须另在课程机完成[测试邮箱配置](../README.md#自动部署的测试邮箱配置)，核对 main 和 PR 的目标 SHA 与运行模式，重启后验证数据库 readiness，并分别向成员自己的测试地址请求验证码、确认收件并登录；再次部署新 SHA 后确认无需重填配置。未执行服务器安装、SMTP 认证或收信时明确记录未测，不用 `--check` 的格式检查替代。
 
+### Android 稳定入口补包
+
+从仓库根目录执行 `python3 -m unittest discover -s deploy/tests -p test_main_android.py -v`。测试从控制器接收 workflow_run 开始，用临时 SQLite 注册表和构建队列验证前端或后端先完成、后台对账补包、同一候选并发只用一个队列任务与 versionCode、旧前端拒绝发布、纯后端更新复用及关闭网页发布时的检查门槛。GitHub、编译、签名和服务器路由使用替身。真实下载、覆盖升级及设备行为另按[真机验收](../../docs/testing.md#真机验收记录)记录。
+
 ### 部署控制的 SSH 复用回归
 
 从仓库根目录先运行 `deploy/.venv/bin/python -m unittest discover -s deploy/tests -p test_ssh_transport.py -v`，再运行本节的完整检查。Unix socket、Supervisor 和 Nginx 的相关集成测试需要对应操作系统与依赖，跳过须明确记录。
