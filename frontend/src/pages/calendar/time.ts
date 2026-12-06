@@ -2,7 +2,12 @@ import type { ActivityInformation } from '../../api/activities';
 
 const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' });
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
-export const dayOf = (value: string) => day.format(new Date(value));
+export const dayOf = (value: string | number) => day.format(new Date(value));
+// Recheck the wall clock after manual changes as well as at Beijing midnight.
+export function nextDayCheck(now: number) {
+  const midnight = Date.parse(`${dayOf(now)}T00:00:00+08:00`) + 86_400_000;
+  return Math.min(60_000, midnight - now);
+}
 export const clockOf = (value: string) => clock.format(new Date(value));
 export function occursOn(item: Pick<ActivityInformation, 'activity_status' | 'activity_date' | 'activity_end_date' | 'activity_start_at' | 'activity_end_at'>, key: string) {
   if (item.activity_status === 'postponed') return false;
