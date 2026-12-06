@@ -266,7 +266,7 @@ Agent 路由位于 `app/api/agent/`，会话和模型服务位于 `app/services/
 
 ## 用户反馈维护
 
-用户端在“我的 → 帮助与反馈”通过 [`POST /feedback`](app/api/feedback/API.md)提交真实反馈，获得编号。新迁移 `0011_user_feedback` 新建 `user_feedback` 与 `feedback_events`，本地自动数据库入口沿用自动升级；独立数据库先配置 `DATABASE_URL` 并执行 `uv run alembic upgrade head`。无需新增依赖、SMTP 或模型配置。降级会删除全部反馈和处理记录，不能靠重新升级恢复，操作前核对目标并备份。
+用户端在“我的 → 帮助与反馈”通过 [`POST /feedback`](app/api/feedback/API.md)提交真实反馈，获得编号，并通过本人列表/详情查询公开进度。新迁移 `0011_user_feedback` 新建 `user_feedback` 与 `feedback_events`，本地自动数据库入口沿用自动升级；独立数据库先配置 `DATABASE_URL` 并执行 `uv run alembic upgrade head`。无需新增依赖、SMTP 或模型配置。降级会删除全部反馈和处理记录，不能靠重新升级恢复，操作前核对目标并备份。
 
 **首期维护入口仅为服务器命令行，没有管理网页、管理员角色或管理 HTTP API，也不自动通知用户处理结果。** 提 PR 时需明确标注这一现状，后续便利维护入口另行开发。仅可信、持有目标数据库权限的维护者执行命令；`--actor` 记录维护者标识，用于审计，不是身份认证。不要将数据库访问权限或此命令包装成普通用户可调用的公网接口。
 
@@ -278,7 +278,7 @@ uv run --locked python -m app.services.feedback list --user-id <账户UUID> --si
 uv run --locked python -m app.services.feedback show <反馈UUID>
 uv run --locked python -m app.services.feedback set-status <反馈UUID> processing --version 1 --actor '<维护者标识>' --reason '正在复现问题'
 uv run --locked python -m app.services.feedback show <反馈UUID>
-uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved --version 2 --actor '<维护者标识>' --reason '已在对应版本验证修复'
+uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved --version 2 --actor '<维护者标识>' --reason '已在对应版本验证修复' --public-note '问题已修复，请更新应用后重试'
 ```
 
 `list` 按提交时间、编号倒序，默认 20 条、上限 100，支持 `--offset`、`--before`（不含该时刻）与 `--since`（含该时刻），时间必须带时区；只输出编号、账户 UUID、时间、状态、版本，不输出邮箱和正文。`show` 才输出正文与处理记录。输出为 JSON，会转义不可信内容中的控制字符及非 ASCII 字符，避免终端控制序列执行；可在安全的 JSON 查看器中查看中文，不要用 shell 执行输出。
@@ -287,7 +287,9 @@ uv run --locked python -m app.services.feedback set-status <反馈UUID> resolved
 
 反馈及处理记录一直保留到用户注销，注销事务中全部删除；退出登录不会清除。备份生命周期由部署环境管理，应用删除不等于已清理外部备份。新分支的公开数据快照默认不复制这两张私人表的数据；同分支完整迁移与现有备份沿用部署约定。
 
-验证命令：`uv run pytest tests/test_feedback.py tests/test_migrations.py`；安装 local-db 组后加 `--local-postgres`，在独立临时 PostgreSQL 检查并发重试、账户限流及处理版本冲突。前端失败、重试与账号切换步骤见[反馈页面验收](../frontend/src/pages/more/README.md#用户反馈提交与验收)。浏览器替身、真实数据库联调、Android 和目标服务器部署需分别记录实际结果。
+公开进度字段与内部备注必须分开：只有 `--public-note` 明确填写的文本才对本人可见，不把 `--reason` 或 `--actor` 粘贴为公开说明。状态变化且未提供新说明会清空旧说明；只改说明时重复指定当前状态，仍须使用最新版本及内部审计原因。`--public-note=` 可显式清空；相同状态/说明不重复记审计。用户不读完整处理记录，维护CLI继续保留内部详情；#123后续复用同一服务。旧资料升级 `0020_feedback_history` 后公开说明和更新时间为null，不从历史内部备注回填；降级会丢失新增公开字段，旧正文和审计仍保留。
+
+验证命令：`uv run pytest tests/test_feedback.py tests/test_feedback_history.py tests/test_migrations.py`；安装 local-db 组后加 `--local-postgres`，在独立临时 PostgreSQL 检查并发重试、账户限流及处理版本冲突。前端失败、重试与账号切换步骤见[反馈页面验收](../frontend/src/pages/more/README.md#用户反馈提交与验收)。浏览器替身、真实数据库联调、Android 和目标服务器部署需分别记录实际结果。
 
 ## Agent 长期历史联调
 

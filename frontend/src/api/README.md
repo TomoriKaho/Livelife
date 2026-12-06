@@ -16,7 +16,7 @@
 
 [`feedback-core.ts`](../pages/more/feedback-core.ts) 管理在途禁用、规范化正文、同正文重试 UUID 和确认后回执。编辑正文后新提交使用新 UUID；仅保存在当前表单内存中，离开帮助面板/页面或刷新会丢失草稿与未确认请求 UUID，遇到不确定结果应先留在页面重试。账号变更同步清空私有状态；请求层同时核对令牌和会话代次，旧 401 不得退出新账号，迟到回执不得覆盖新状态。会话失效也会清空草稿，避免带到另一个账号。
 
-用户侧首期只提供回执，不提供反馈历史或处理进度；维护入口仅为[可信服务器 CLI](../../../backend/README.md#用户反馈维护)。`npm run test:feedback` 验证重试与身份隔离状态，浏览器替身及真实联调步骤见[个人页说明](../pages/more/README.md#用户反馈提交与验收)。
+[`feedback-history.ts`](feedback-history.ts) 读取本人分页列表和详情，复用账号请求的配置、版本、超时和身份检查，校验编号/时间/状态与分页；只展示独立公开说明，不显示内部审计。`feedback-history-core.ts` 按会话及请求代次隔离列表和详情，翻页失败保留前页，选择变化立即移除旧详情；账号变化清空私有内存，迟到成功和错误都不能回填。执行 `node --test scripts/feedback-history.test.mjs scripts/feedback.test.mjs` 验证这些边界。用户入口为“我的反馈”，回执可直达详情；维护入口仍为[可信服务器 CLI](../../../backend/README.md#用户反馈维护)。`npm run test:feedback` 验证重试与身份隔离状态，浏览器替身及真实联调步骤见[个人页说明](../pages/more/README.md#用户反馈提交与验收)。
 
 ## 地图与日历活动查询
 

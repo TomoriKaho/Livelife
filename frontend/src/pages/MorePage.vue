@@ -32,7 +32,7 @@ const HelloConnectionTest = showInternalTools
   ? defineAsyncComponent(() => import('./more/HelloConnectionTest.vue'))
   : null;
 
-const router = useRouter(), route = useRoute(), root = ref(null), pane = ref(route.query.pane === 'favorites' ? 'favorites' : 'home');
+const router = useRouter(), route = useRoute(), root = ref(null), pane = ref(['favorites', 'help'].includes(route.query.pane) ? route.query.pane : 'home');
 const paneTrail = [];
 // 会话令牌由账户系统（#65）写入；没有令牌时整页保持界面预览，不发起资料请求。
 const hasSession = ref(Boolean(readAccessToken()));
@@ -192,6 +192,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <p class="card-footnote">{{ prefs.personalized ? '把喜欢的事，留一点位置。' : '个性化推荐已关闭，点击调整可重新开启。' }}</p>
       </section>
       <button v-sketch class="favorites-entry sketch pencil-fill" data-pencil="yellow" type="button" @click="open('favorites')"><MoreIcon name="heart" /><span><strong>收藏列表</strong><small>{{ favoritesSummary }}</small></span><MoreIcon class="row-chevron" name="chevron" /></button>
+      <RouterLink class="feedback-history-entry" to="/feedback">我的反馈 · 查看历史与处理进度 →</RouterLink>
       <section class="settings-menu" aria-label="个人设置">
         <button v-for="item in menuItems" :key="item.id" class="menu-row" type="button" @click="open(item.id)"><span v-sketch class="menu-icon sketch" :data-pencil="item.color"><MoreIcon :name="item.icon" /></span><span class="menu-copy"><strong>{{ item.label }}</strong><small>{{ item.note }}</small></span><MoreIcon class="row-chevron" name="chevron" /><svg class="row-divider" viewBox="0 0 360 6" preserveAspectRatio="none" aria-hidden="true"><path d="M4 3 Q85 2 174 3 T356 3" /></svg></button>
       </section>
@@ -255,6 +256,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <div class="help-links"><button v-sketch class="sketch" data-pencil="blue" type="button" @click="router.push('/calendar')">去看活动日历</button><button v-sketch class="sketch" data-pencil="mint" type="button" @click="router.push('/agent')">和 LiLi 聊聊</button></div>
         <HelloConnectionTest v-if="showInternalTools" />
         <h2 class="field-heading spaced-heading">想对我们说</h2>
+        <RouterLink class="feedback-history-entry" to="/feedback">查看我的反馈 →</RouterLink>
         <FeedbackForm />
         <p class="home-note">LiveLife<span>发现校园生活的每一种颜色。<br />界面预览 · v0.1</span></p>
       </section>
@@ -264,6 +266,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
 </template>
 
 <style scoped>
+.feedback-history-entry { display: block; padding: 14px 12px; min-height: 44px; box-sizing: border-box; color: var(--ink); line-height: 1.6; }
 .more-page { flex: 1; min-height: 0; width: 100%; }
 .more-content { padding: 8px 17px 18px; }
 .profile-status { margin: 8px 2px 14px; color: var(--muted); font-size: 13px; line-height: 1.6; }

@@ -26,7 +26,7 @@ onBeforeUnmount(() => { unsubscribe(); form.clear(); });
     <div v-if="state.receipt" v-sketch class="feedback-receipt sketch" data-pencil="mint" role="status">
       <strong>反馈已提交，谢谢你的建议！</strong>
       <p>反馈编号：<span class="feedback-id">{{ state.receipt.id }}</span></p>
-      <p>请保存编号以便联系维护者。首期暂不提供处理进度查询。</p>
+      <p><RouterLink :to="{ path: '/feedback', query: { id: state.receipt.id } }">查看这条反馈的处理进度 →</RouterLink></p>
     </div>
     <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="!loggedIn || state.busy || !length || length > 500">{{ state.busy ? '正在提交…' : state.error ? '重试提交' : '提交反馈' }}</button>
   </form>
