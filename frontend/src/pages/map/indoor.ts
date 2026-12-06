@@ -9,6 +9,7 @@ export interface IndoorRoom {
 export interface IndoorFloor {
   id: string; level: number; label: string; detail: string; sourceIds: string[];
   rooms: IndoorRoom[];
+  features?: { kind: string; label: string; polygon: number[][]; labelPoint: number[] }[];
   plan?: { viewBox: number[]; coordinateSystem: string; precision: string; georeferenced: boolean;
     sourceOrigin?: number[]; sourceScale?: number; displayMinWidth?: number; caption?: string; coverageNote?: string };
   sceneProjection?: { kind: string; matrix: number[]; xStops?: number[][]; yStops?: number[][] };

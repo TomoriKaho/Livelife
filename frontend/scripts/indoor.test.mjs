@@ -9,6 +9,44 @@ const catalog = JSON.parse(await readFile(new URL('../src/assets/maps/indoor.jso
 const campus = JSON.parse(await readFile(new URL('../src/assets/maps/campus.json', import.meta.url), 'utf8'));
 const second = campus.buildings.find(item => item.id === '240825557');
 const library = campus.buildings.find(item => item.id === 'r3249649');
+const third = campus.buildings.find(item => item.id === '240825556');
+
+test('third teaching retains the photographed main-wing rooms without the duplicate-number connected wing', () => {
+  const interior = buildingIndoor(third);
+  assert.equal(floorGeometryCount(interior), 5);
+  assert.deepEqual(interior.floors.map(floor => floor.rooms.length), [7, 9, 9, 9, 9]);
+  const [source] = indoorSources(interior);
+  assert.equal(source.url, null);
+  assert.equal(source.currentVerified, false);
+  assert.deepEqual(source.images.map(image => image.floor), [1, 2, 3, 4, 5]);
+  assert.ok(source.images.every(image => /^[a-f0-9]{64}$/.test(image.imageSha256)));
+  for (const floor of interior.floors) {
+    const suffixes = floor.level === 1 ? [1,3,4,5,6,7,8] : [1,2,3,4,5,6,7,8,10];
+    assert.deepEqual(floor.rooms.map(room => room.label), suffixes.map(suffix => String(floor.level * 100 + suffix)));
+    assert.equal(floor.plan.georeferenced, false);
+    assert.deepEqual(sceneRooms(third, floor.level).map(room => room.id), floor.rooms.map(room => room.id));
+    for (const room of floor.rooms) {
+      assert.equal(resolveIndoorLocation(third, { room: room.label }).room.id, room.id);
+      assert.equal(resolveIndoorLocation(third, { room: room.label, floor: `${floor.level === 5 ? 1 : 5}F` }).status, 'conflict');
+      const suffix = Number(room.label) % 100;
+      assert.equal(room.kind, [2,10].includes(suffix) ? 'room' : 'classroom');
+    }
+    // Odd classrooms face the even classrooms across the corridor, with numbers increasing to the left.
+    const point = suffix => floor.rooms.find(room => Number(room.label) % 100 === suffix).labelPoint;
+    assert.ok(point(7)[0] < point(5)[0] && point(5)[0] < point(3)[0] && point(3)[0] < point(1)[0]);
+    assert.ok(point(8)[0] < point(6)[0] && point(6)[0] < point(4)[0]);
+    assert.ok(point(4)[1] < point(1)[1]);
+    assert.deepEqual(floor.features.map(feature => feature.kind), ['corridor','stairs','restroom','restroom','stairs','elevator']);
+    for (const feature of floor.features) {
+      assert.ok(insideFootprint(feature.labelPoint, { points: feature.polygon }));
+      assert.ok(feature.polygon.every(([x,y]) => x >= 0 && y >= 0 && x <= floor.plan.viewBox[2] && y <= floor.plan.viewBox[3]));
+    }
+  }
+  for (const room of ['102','110','309','311','409','411','509','511','999']) {
+    assert.equal(resolveIndoorLocation(third, { room }).room, undefined);
+  }
+  assert.equal(resolveIndoorLocation({ id: '240825555', levels: 5 }, { room: '301' }).room, undefined);
+});
 
 const floorLabels = [
   ['101', '102', '105', '106', '107', '109'],

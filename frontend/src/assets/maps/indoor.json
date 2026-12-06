@@ -26,6 +26,45 @@
       "method": "按官网SVG服务区域及房间标识转绘，保留凹形轮廓，简化圆角；结合服务说明核对名称。不作地理配准",
       "usage": "仅保存归纳后的空间边界、名称及来源链接；不分发原网页、照片、图标和字体，非官网服务页面镜像",
       "currentVerified": false
+    },
+    {
+      "id": "pku-third-teaching-evacuation-20261206",
+      "title": "第三教学楼1F—5F消防疏散图（用户提供照片）",
+      "publisher": "楼内消防疏散标识／用户提供",
+      "url": null,
+      "publishedAt": null,
+      "checkedAt": "2026-12-06",
+      "images": [
+        {
+          "floor": 1,
+          "file": "2e5a80322096c7b1041ac1dd8ba6de04.jpg",
+          "imageSha256": "2c68c987c312ab349134793458f1c16b4f15e558b3bc37ab0eb690b6c0420664"
+        },
+        {
+          "floor": 2,
+          "file": "54dd6b18e2aa4ebcedb9e1a4fa0803cd.jpg",
+          "imageSha256": "d44b58ac818ead555010208a3fb1c493023270423394726e535d29c279f0cc17"
+        },
+        {
+          "floor": 3,
+          "file": "cf2dd1e5d1b7c136b5a6180277bc1c16.jpg",
+          "imageSha256": "e2b4f2e77fa7ccbc9a36e70b3af6a4b7c29b49aca7414836f4894833043f6ccf"
+        },
+        {
+          "floor": 4,
+          "file": "0fd838a3c843bc73a9349c7954c1668a.jpg",
+          "imageSha256": "de9381579c610f4a447d9cd505e48a9a18443d54103ffe1760409a55e09e2638"
+        },
+        {
+          "floor": 5,
+          "file": "53c97c37bc4ce9323feae1e8411cad66.jpg",
+          "imageSha256": "5a1e0eb96655e6bc874fdc7162b63096a7a92d5fea8054a47fe187a5e78d2703"
+        }
+      ],
+      "scope": "三教横向主体五层43处编号房间（7/9/9/9/9）及图示公共设施；3—5F上方连接楼翼与四教房号一致，不纳入三教",
+      "method": "人工逐层核对房号、相对位置和公共设施，统一转绘并简化透视、墙厚与门洞；无尺寸或北向标记，不作测绘配准",
+      "usage": "仅保存转绘数据及照片指纹，不分发原照片或个人文件路径；疏散箭头、设备及实时通行状态不导入",
+      "currentVerified": false
     }
   ],
   "buildings": [
@@ -6880,6 +6919,2322 @@
                 1072.56,
                 170
               ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "buildingId": "240825556",
+      "floorsComplete": true,
+      "detail": "room",
+      "roomTerm": "房间",
+      "sourceIds": [
+        "pku-third-teaching-evacuation-20261206"
+      ],
+      "coverage": "partial",
+      "note": "依据用户提供的五层消防疏散图转绘，43处编号房间及公共设施为相对位置参考；未测量尺寸或核验用途、通行状态。连接楼翼不归入三教，不用于室内导航。",
+      "floors": [
+        {
+          "id": "240825556:floor:1",
+          "level": 1,
+          "label": "1F",
+          "detail": "room",
+          "sourceIds": [
+            "pku-third-teaching-evacuation-20261206"
+          ],
+          "rooms": [
+            {
+              "id": "240825556:room:101",
+              "label": "101",
+              "aliases": [
+                "101"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-101",
+              "polygon": [
+                [
+                  780,
+                  250
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  980,
+                  380
+                ],
+                [
+                  780,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                880.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:103",
+              "label": "103",
+              "aliases": [
+                "103"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-103",
+              "polygon": [
+                [
+                  575,
+                  250
+                ],
+                [
+                  780,
+                  250
+                ],
+                [
+                  780,
+                  380
+                ],
+                [
+                  575,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                677.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:104",
+              "label": "104",
+              "aliases": [
+                "104"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-104",
+              "polygon": [
+                [
+                  650,
+                  80
+                ],
+                [
+                  785,
+                  80
+                ],
+                [
+                  785,
+                  210
+                ],
+                [
+                  650,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                717.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:105",
+              "label": "105",
+              "aliases": [
+                "105"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-105",
+              "polygon": [
+                [
+                  370,
+                  250
+                ],
+                [
+                  575,
+                  250
+                ],
+                [
+                  575,
+                  380
+                ],
+                [
+                  370,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                472.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:106",
+              "label": "106",
+              "aliases": [
+                "106"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-106",
+              "polygon": [
+                [
+                  515,
+                  80
+                ],
+                [
+                  650,
+                  80
+                ],
+                [
+                  650,
+                  210
+                ],
+                [
+                  515,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                582.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:107",
+              "label": "107",
+              "aliases": [
+                "107"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-107",
+              "polygon": [
+                [
+                  160,
+                  250
+                ],
+                [
+                  370,
+                  250
+                ],
+                [
+                  370,
+                  380
+                ],
+                [
+                  160,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                265.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:108",
+              "label": "108",
+              "aliases": [
+                "108"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "1F-main-108",
+              "polygon": [
+                [
+                  375,
+                  80
+                ],
+                [
+                  515,
+                  80
+                ],
+                [
+                  515,
+                  210
+                ],
+                [
+                  375,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                445.0,
+                145.0
+              ]
+            }
+          ],
+          "features": [
+            {
+              "kind": "corridor",
+              "label": "走廊",
+              "polygon": [
+                [
+                  160,
+                  210
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  160,
+                  250
+                ]
+              ],
+              "labelPoint": [
+                570.0,
+                230.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  240,
+                  115
+                ],
+                [
+                  305,
+                  115
+                ],
+                [
+                  305,
+                  205
+                ],
+                [
+                  240,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                272.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "男厕",
+              "polygon": [
+                [
+                  305,
+                  80
+                ],
+                [
+                  375,
+                  80
+                ],
+                [
+                  375,
+                  210
+                ],
+                [
+                  305,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                340.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "女厕",
+              "polygon": [
+                [
+                  785,
+                  80
+                ],
+                [
+                  855,
+                  80
+                ],
+                [
+                  855,
+                  210
+                ],
+                [
+                  785,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                820.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  855,
+                  115
+                ],
+                [
+                  920,
+                  115
+                ],
+                [
+                  920,
+                  205
+                ],
+                [
+                  855,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                887.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "elevator",
+              "label": "电梯",
+              "polygon": [
+                [
+                  20,
+                  10
+                ],
+                [
+                  90,
+                  10
+                ],
+                [
+                  90,
+                  120
+                ],
+                [
+                  20,
+                  120
+                ]
+              ],
+              "labelPoint": [
+                55.0,
+                65.0
+              ]
+            }
+          ],
+          "plan": {
+            "viewBox": [
+              0,
+              0,
+              1080,
+              400
+            ],
+            "coordinateSystem": "source-diagram",
+            "precision": "diagram-approximate",
+            "georeferenced": false,
+            "displayMinWidth": 640,
+            "caption": "消防疏散图人工转绘 · 图面上下左右为相对位置，不表示已核定北向；点击编号房间查看关联活动。",
+            "coverageNote": "保留三教主体的编号房间与图示公共设施；无编号区域、连接楼翼及疏散路线未建模。202/210等房间用途未确认，不作为教室。空白不表示可通行。"
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.048,
+              0.003,
+              294,
+              -0.00256,
+              0.06,
+              403
+            ]
+          }
+        },
+        {
+          "id": "240825556:floor:2",
+          "level": 2,
+          "label": "2F",
+          "detail": "room",
+          "sourceIds": [
+            "pku-third-teaching-evacuation-20261206"
+          ],
+          "rooms": [
+            {
+              "id": "240825556:room:201",
+              "label": "201",
+              "aliases": [
+                "201"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-201",
+              "polygon": [
+                [
+                  780,
+                  250
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  980,
+                  380
+                ],
+                [
+                  780,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                880.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:202",
+              "label": "202",
+              "aliases": [
+                "202"
+              ],
+              "kind": "room",
+              "sourceRegionId": "2F-main-202",
+              "polygon": [
+                [
+                  920,
+                  80
+                ],
+                [
+                  980,
+                  80
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  920,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                950.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:203",
+              "label": "203",
+              "aliases": [
+                "203"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-203",
+              "polygon": [
+                [
+                  575,
+                  250
+                ],
+                [
+                  780,
+                  250
+                ],
+                [
+                  780,
+                  380
+                ],
+                [
+                  575,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                677.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:204",
+              "label": "204",
+              "aliases": [
+                "204"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-204",
+              "polygon": [
+                [
+                  650,
+                  80
+                ],
+                [
+                  785,
+                  80
+                ],
+                [
+                  785,
+                  210
+                ],
+                [
+                  650,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                717.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:205",
+              "label": "205",
+              "aliases": [
+                "205"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-205",
+              "polygon": [
+                [
+                  370,
+                  250
+                ],
+                [
+                  575,
+                  250
+                ],
+                [
+                  575,
+                  380
+                ],
+                [
+                  370,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                472.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:206",
+              "label": "206",
+              "aliases": [
+                "206"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-206",
+              "polygon": [
+                [
+                  515,
+                  80
+                ],
+                [
+                  650,
+                  80
+                ],
+                [
+                  650,
+                  210
+                ],
+                [
+                  515,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                582.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:207",
+              "label": "207",
+              "aliases": [
+                "207"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-207",
+              "polygon": [
+                [
+                  160,
+                  250
+                ],
+                [
+                  370,
+                  250
+                ],
+                [
+                  370,
+                  380
+                ],
+                [
+                  160,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                265.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:208",
+              "label": "208",
+              "aliases": [
+                "208"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "2F-main-208",
+              "polygon": [
+                [
+                  375,
+                  80
+                ],
+                [
+                  515,
+                  80
+                ],
+                [
+                  515,
+                  210
+                ],
+                [
+                  375,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                445.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:210",
+              "label": "210",
+              "aliases": [
+                "210"
+              ],
+              "kind": "room",
+              "sourceRegionId": "2F-main-210",
+              "polygon": [
+                [
+                  170,
+                  80
+                ],
+                [
+                  240,
+                  80
+                ],
+                [
+                  240,
+                  185
+                ],
+                [
+                  170,
+                  185
+                ]
+              ],
+              "labelPoint": [
+                205.0,
+                132.5
+              ]
+            }
+          ],
+          "features": [
+            {
+              "kind": "corridor",
+              "label": "走廊",
+              "polygon": [
+                [
+                  160,
+                  210
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  160,
+                  250
+                ]
+              ],
+              "labelPoint": [
+                570.0,
+                230.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  240,
+                  115
+                ],
+                [
+                  305,
+                  115
+                ],
+                [
+                  305,
+                  205
+                ],
+                [
+                  240,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                272.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "男厕",
+              "polygon": [
+                [
+                  305,
+                  80
+                ],
+                [
+                  375,
+                  80
+                ],
+                [
+                  375,
+                  210
+                ],
+                [
+                  305,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                340.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "女厕",
+              "polygon": [
+                [
+                  785,
+                  80
+                ],
+                [
+                  855,
+                  80
+                ],
+                [
+                  855,
+                  210
+                ],
+                [
+                  785,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                820.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  855,
+                  115
+                ],
+                [
+                  920,
+                  115
+                ],
+                [
+                  920,
+                  205
+                ],
+                [
+                  855,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                887.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "elevator",
+              "label": "电梯",
+              "polygon": [
+                [
+                  20,
+                  10
+                ],
+                [
+                  90,
+                  10
+                ],
+                [
+                  90,
+                  120
+                ],
+                [
+                  20,
+                  120
+                ]
+              ],
+              "labelPoint": [
+                55.0,
+                65.0
+              ]
+            }
+          ],
+          "plan": {
+            "viewBox": [
+              0,
+              0,
+              1080,
+              400
+            ],
+            "coordinateSystem": "source-diagram",
+            "precision": "diagram-approximate",
+            "georeferenced": false,
+            "displayMinWidth": 640,
+            "caption": "消防疏散图人工转绘 · 图面上下左右为相对位置，不表示已核定北向；点击编号房间查看关联活动。",
+            "coverageNote": "保留三教主体的编号房间与图示公共设施；无编号区域、连接楼翼及疏散路线未建模。202/210等房间用途未确认，不作为教室。空白不表示可通行。"
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.048,
+              0.003,
+              294,
+              -0.00256,
+              0.06,
+              403
+            ]
+          }
+        },
+        {
+          "id": "240825556:floor:3",
+          "level": 3,
+          "label": "3F",
+          "detail": "room",
+          "sourceIds": [
+            "pku-third-teaching-evacuation-20261206"
+          ],
+          "rooms": [
+            {
+              "id": "240825556:room:301",
+              "label": "301",
+              "aliases": [
+                "301"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-301",
+              "polygon": [
+                [
+                  780,
+                  250
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  980,
+                  380
+                ],
+                [
+                  780,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                880.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:302",
+              "label": "302",
+              "aliases": [
+                "302"
+              ],
+              "kind": "room",
+              "sourceRegionId": "3F-main-302",
+              "polygon": [
+                [
+                  920,
+                  80
+                ],
+                [
+                  980,
+                  80
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  920,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                950.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:303",
+              "label": "303",
+              "aliases": [
+                "303"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-303",
+              "polygon": [
+                [
+                  575,
+                  250
+                ],
+                [
+                  780,
+                  250
+                ],
+                [
+                  780,
+                  380
+                ],
+                [
+                  575,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                677.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:304",
+              "label": "304",
+              "aliases": [
+                "304"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-304",
+              "polygon": [
+                [
+                  650,
+                  80
+                ],
+                [
+                  785,
+                  80
+                ],
+                [
+                  785,
+                  210
+                ],
+                [
+                  650,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                717.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:305",
+              "label": "305",
+              "aliases": [
+                "305"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-305",
+              "polygon": [
+                [
+                  370,
+                  250
+                ],
+                [
+                  575,
+                  250
+                ],
+                [
+                  575,
+                  380
+                ],
+                [
+                  370,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                472.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:306",
+              "label": "306",
+              "aliases": [
+                "306"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-306",
+              "polygon": [
+                [
+                  515,
+                  80
+                ],
+                [
+                  650,
+                  80
+                ],
+                [
+                  650,
+                  210
+                ],
+                [
+                  515,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                582.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:307",
+              "label": "307",
+              "aliases": [
+                "307"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-307",
+              "polygon": [
+                [
+                  160,
+                  250
+                ],
+                [
+                  370,
+                  250
+                ],
+                [
+                  370,
+                  380
+                ],
+                [
+                  160,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                265.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:308",
+              "label": "308",
+              "aliases": [
+                "308"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "3F-main-308",
+              "polygon": [
+                [
+                  375,
+                  80
+                ],
+                [
+                  515,
+                  80
+                ],
+                [
+                  515,
+                  210
+                ],
+                [
+                  375,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                445.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:310",
+              "label": "310",
+              "aliases": [
+                "310"
+              ],
+              "kind": "room",
+              "sourceRegionId": "3F-main-310",
+              "polygon": [
+                [
+                  170,
+                  80
+                ],
+                [
+                  240,
+                  80
+                ],
+                [
+                  240,
+                  185
+                ],
+                [
+                  170,
+                  185
+                ]
+              ],
+              "labelPoint": [
+                205.0,
+                132.5
+              ]
+            }
+          ],
+          "features": [
+            {
+              "kind": "corridor",
+              "label": "走廊",
+              "polygon": [
+                [
+                  160,
+                  210
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  160,
+                  250
+                ]
+              ],
+              "labelPoint": [
+                570.0,
+                230.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  240,
+                  115
+                ],
+                [
+                  305,
+                  115
+                ],
+                [
+                  305,
+                  205
+                ],
+                [
+                  240,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                272.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "男厕",
+              "polygon": [
+                [
+                  305,
+                  80
+                ],
+                [
+                  375,
+                  80
+                ],
+                [
+                  375,
+                  210
+                ],
+                [
+                  305,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                340.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "女厕",
+              "polygon": [
+                [
+                  785,
+                  80
+                ],
+                [
+                  855,
+                  80
+                ],
+                [
+                  855,
+                  210
+                ],
+                [
+                  785,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                820.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  855,
+                  115
+                ],
+                [
+                  920,
+                  115
+                ],
+                [
+                  920,
+                  205
+                ],
+                [
+                  855,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                887.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "elevator",
+              "label": "电梯",
+              "polygon": [
+                [
+                  20,
+                  10
+                ],
+                [
+                  90,
+                  10
+                ],
+                [
+                  90,
+                  120
+                ],
+                [
+                  20,
+                  120
+                ]
+              ],
+              "labelPoint": [
+                55.0,
+                65.0
+              ]
+            }
+          ],
+          "plan": {
+            "viewBox": [
+              0,
+              0,
+              1080,
+              400
+            ],
+            "coordinateSystem": "source-diagram",
+            "precision": "diagram-approximate",
+            "georeferenced": false,
+            "displayMinWidth": 640,
+            "caption": "消防疏散图人工转绘 · 图面上下左右为相对位置，不表示已核定北向；点击编号房间查看关联活动。",
+            "coverageNote": "保留三教主体的编号房间与图示公共设施；无编号区域、连接楼翼及疏散路线未建模。202/210等房间用途未确认，不作为教室。空白不表示可通行。"
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.048,
+              0.003,
+              294,
+              -0.00256,
+              0.06,
+              403
+            ]
+          }
+        },
+        {
+          "id": "240825556:floor:4",
+          "level": 4,
+          "label": "4F",
+          "detail": "room",
+          "sourceIds": [
+            "pku-third-teaching-evacuation-20261206"
+          ],
+          "rooms": [
+            {
+              "id": "240825556:room:401",
+              "label": "401",
+              "aliases": [
+                "401"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-401",
+              "polygon": [
+                [
+                  780,
+                  250
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  980,
+                  380
+                ],
+                [
+                  780,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                880.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:402",
+              "label": "402",
+              "aliases": [
+                "402"
+              ],
+              "kind": "room",
+              "sourceRegionId": "4F-main-402",
+              "polygon": [
+                [
+                  920,
+                  80
+                ],
+                [
+                  980,
+                  80
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  920,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                950.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:403",
+              "label": "403",
+              "aliases": [
+                "403"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-403",
+              "polygon": [
+                [
+                  575,
+                  250
+                ],
+                [
+                  780,
+                  250
+                ],
+                [
+                  780,
+                  380
+                ],
+                [
+                  575,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                677.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:404",
+              "label": "404",
+              "aliases": [
+                "404"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-404",
+              "polygon": [
+                [
+                  650,
+                  80
+                ],
+                [
+                  785,
+                  80
+                ],
+                [
+                  785,
+                  210
+                ],
+                [
+                  650,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                717.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:405",
+              "label": "405",
+              "aliases": [
+                "405"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-405",
+              "polygon": [
+                [
+                  370,
+                  250
+                ],
+                [
+                  575,
+                  250
+                ],
+                [
+                  575,
+                  380
+                ],
+                [
+                  370,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                472.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:406",
+              "label": "406",
+              "aliases": [
+                "406"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-406",
+              "polygon": [
+                [
+                  515,
+                  80
+                ],
+                [
+                  650,
+                  80
+                ],
+                [
+                  650,
+                  210
+                ],
+                [
+                  515,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                582.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:407",
+              "label": "407",
+              "aliases": [
+                "407"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-407",
+              "polygon": [
+                [
+                  160,
+                  250
+                ],
+                [
+                  370,
+                  250
+                ],
+                [
+                  370,
+                  380
+                ],
+                [
+                  160,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                265.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:408",
+              "label": "408",
+              "aliases": [
+                "408"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "4F-main-408",
+              "polygon": [
+                [
+                  375,
+                  80
+                ],
+                [
+                  515,
+                  80
+                ],
+                [
+                  515,
+                  210
+                ],
+                [
+                  375,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                445.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:410",
+              "label": "410",
+              "aliases": [
+                "410"
+              ],
+              "kind": "room",
+              "sourceRegionId": "4F-main-410",
+              "polygon": [
+                [
+                  170,
+                  80
+                ],
+                [
+                  240,
+                  80
+                ],
+                [
+                  240,
+                  185
+                ],
+                [
+                  170,
+                  185
+                ]
+              ],
+              "labelPoint": [
+                205.0,
+                132.5
+              ]
+            }
+          ],
+          "features": [
+            {
+              "kind": "corridor",
+              "label": "走廊",
+              "polygon": [
+                [
+                  160,
+                  210
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  160,
+                  250
+                ]
+              ],
+              "labelPoint": [
+                570.0,
+                230.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  240,
+                  115
+                ],
+                [
+                  305,
+                  115
+                ],
+                [
+                  305,
+                  205
+                ],
+                [
+                  240,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                272.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "男厕",
+              "polygon": [
+                [
+                  305,
+                  80
+                ],
+                [
+                  375,
+                  80
+                ],
+                [
+                  375,
+                  210
+                ],
+                [
+                  305,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                340.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "女厕",
+              "polygon": [
+                [
+                  785,
+                  80
+                ],
+                [
+                  855,
+                  80
+                ],
+                [
+                  855,
+                  210
+                ],
+                [
+                  785,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                820.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  855,
+                  115
+                ],
+                [
+                  920,
+                  115
+                ],
+                [
+                  920,
+                  205
+                ],
+                [
+                  855,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                887.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "elevator",
+              "label": "电梯",
+              "polygon": [
+                [
+                  20,
+                  10
+                ],
+                [
+                  90,
+                  10
+                ],
+                [
+                  90,
+                  120
+                ],
+                [
+                  20,
+                  120
+                ]
+              ],
+              "labelPoint": [
+                55.0,
+                65.0
+              ]
+            }
+          ],
+          "plan": {
+            "viewBox": [
+              0,
+              0,
+              1080,
+              400
+            ],
+            "coordinateSystem": "source-diagram",
+            "precision": "diagram-approximate",
+            "georeferenced": false,
+            "displayMinWidth": 640,
+            "caption": "消防疏散图人工转绘 · 图面上下左右为相对位置，不表示已核定北向；点击编号房间查看关联活动。",
+            "coverageNote": "保留三教主体的编号房间与图示公共设施；无编号区域、连接楼翼及疏散路线未建模。202/210等房间用途未确认，不作为教室。空白不表示可通行。"
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.048,
+              0.003,
+              294,
+              -0.00256,
+              0.06,
+              403
+            ]
+          }
+        },
+        {
+          "id": "240825556:floor:5",
+          "level": 5,
+          "label": "5F",
+          "detail": "room",
+          "sourceIds": [
+            "pku-third-teaching-evacuation-20261206"
+          ],
+          "rooms": [
+            {
+              "id": "240825556:room:501",
+              "label": "501",
+              "aliases": [
+                "501"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-501",
+              "polygon": [
+                [
+                  780,
+                  250
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  980,
+                  380
+                ],
+                [
+                  780,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                880.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:502",
+              "label": "502",
+              "aliases": [
+                "502"
+              ],
+              "kind": "room",
+              "sourceRegionId": "5F-main-502",
+              "polygon": [
+                [
+                  920,
+                  80
+                ],
+                [
+                  980,
+                  80
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  920,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                950.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:503",
+              "label": "503",
+              "aliases": [
+                "503"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-503",
+              "polygon": [
+                [
+                  575,
+                  250
+                ],
+                [
+                  780,
+                  250
+                ],
+                [
+                  780,
+                  380
+                ],
+                [
+                  575,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                677.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:504",
+              "label": "504",
+              "aliases": [
+                "504"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-504",
+              "polygon": [
+                [
+                  650,
+                  80
+                ],
+                [
+                  785,
+                  80
+                ],
+                [
+                  785,
+                  210
+                ],
+                [
+                  650,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                717.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:505",
+              "label": "505",
+              "aliases": [
+                "505"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-505",
+              "polygon": [
+                [
+                  370,
+                  250
+                ],
+                [
+                  575,
+                  250
+                ],
+                [
+                  575,
+                  380
+                ],
+                [
+                  370,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                472.5,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:506",
+              "label": "506",
+              "aliases": [
+                "506"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-506",
+              "polygon": [
+                [
+                  515,
+                  80
+                ],
+                [
+                  650,
+                  80
+                ],
+                [
+                  650,
+                  210
+                ],
+                [
+                  515,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                582.5,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:507",
+              "label": "507",
+              "aliases": [
+                "507"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-507",
+              "polygon": [
+                [
+                  160,
+                  250
+                ],
+                [
+                  370,
+                  250
+                ],
+                [
+                  370,
+                  380
+                ],
+                [
+                  160,
+                  380
+                ]
+              ],
+              "labelPoint": [
+                265.0,
+                315.0
+              ]
+            },
+            {
+              "id": "240825556:room:508",
+              "label": "508",
+              "aliases": [
+                "508"
+              ],
+              "kind": "classroom",
+              "sourceRegionId": "5F-main-508",
+              "polygon": [
+                [
+                  375,
+                  80
+                ],
+                [
+                  515,
+                  80
+                ],
+                [
+                  515,
+                  210
+                ],
+                [
+                  375,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                445.0,
+                145.0
+              ]
+            },
+            {
+              "id": "240825556:room:510",
+              "label": "510",
+              "aliases": [
+                "510"
+              ],
+              "kind": "room",
+              "sourceRegionId": "5F-main-510",
+              "polygon": [
+                [
+                  170,
+                  80
+                ],
+                [
+                  240,
+                  80
+                ],
+                [
+                  240,
+                  185
+                ],
+                [
+                  170,
+                  185
+                ]
+              ],
+              "labelPoint": [
+                205.0,
+                132.5
+              ]
+            }
+          ],
+          "features": [
+            {
+              "kind": "corridor",
+              "label": "走廊",
+              "polygon": [
+                [
+                  160,
+                  210
+                ],
+                [
+                  980,
+                  210
+                ],
+                [
+                  980,
+                  250
+                ],
+                [
+                  160,
+                  250
+                ]
+              ],
+              "labelPoint": [
+                570.0,
+                230.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  240,
+                  115
+                ],
+                [
+                  305,
+                  115
+                ],
+                [
+                  305,
+                  205
+                ],
+                [
+                  240,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                272.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "男厕",
+              "polygon": [
+                [
+                  305,
+                  80
+                ],
+                [
+                  375,
+                  80
+                ],
+                [
+                  375,
+                  210
+                ],
+                [
+                  305,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                340.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "restroom",
+              "label": "女厕",
+              "polygon": [
+                [
+                  785,
+                  80
+                ],
+                [
+                  855,
+                  80
+                ],
+                [
+                  855,
+                  210
+                ],
+                [
+                  785,
+                  210
+                ]
+              ],
+              "labelPoint": [
+                820.0,
+                145.0
+              ]
+            },
+            {
+              "kind": "stairs",
+              "label": "楼梯",
+              "polygon": [
+                [
+                  855,
+                  115
+                ],
+                [
+                  920,
+                  115
+                ],
+                [
+                  920,
+                  205
+                ],
+                [
+                  855,
+                  205
+                ]
+              ],
+              "labelPoint": [
+                887.5,
+                160.0
+              ]
+            },
+            {
+              "kind": "elevator",
+              "label": "电梯",
+              "polygon": [
+                [
+                  20,
+                  10
+                ],
+                [
+                  90,
+                  10
+                ],
+                [
+                  90,
+                  120
+                ],
+                [
+                  20,
+                  120
+                ]
+              ],
+              "labelPoint": [
+                55.0,
+                65.0
+              ]
+            }
+          ],
+          "plan": {
+            "viewBox": [
+              0,
+              0,
+              1080,
+              400
+            ],
+            "coordinateSystem": "source-diagram",
+            "precision": "diagram-approximate",
+            "georeferenced": false,
+            "displayMinWidth": 640,
+            "caption": "消防疏散图人工转绘 · 图面上下左右为相对位置，不表示已核定北向；点击编号房间查看关联活动。",
+            "coverageNote": "保留三教主体的编号房间与图示公共设施；无编号区域、连接楼翼及疏散路线未建模。202/210等房间用途未确认，不作为教室。空白不表示可通行。"
+          },
+          "sceneProjection": {
+            "kind": "illustrative",
+            "matrix": [
+              0.048,
+              0.003,
+              294,
+              -0.00256,
+              0.06,
+              403
             ]
           }
         }
