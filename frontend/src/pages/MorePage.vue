@@ -24,23 +24,31 @@ import OnboardingIcon from './onboarding/OnboardingIcon.vue';
 import ProfileAvatar from './more/ProfileAvatar.vue';
 import MoreIcon from './more/MoreIcon.vue';
 import PreferenceSwitch from './more/PreferenceSwitch.vue';
-import { initialProfile, initialInterests, menuItems, titles } from './more/demo.js';
-import { authState, changePassword, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
+import { initialProfile, menuItems, titles } from './more/demo.js';
+import { authState, restoreSession, changePassword, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
+import { accountPane, accountPanes } from '../api/auth-return';
 
 const showInternalTools = import.meta.env.VITE_INTERNAL_TOOLS === 'true';
 const HelloConnectionTest = showInternalTools
   ? defineAsyncComponent(() => import('./more/HelloConnectionTest.vue'))
   : null;
 
-const router = useRouter(), route = useRoute(), root = ref(null), pane = ref(['favorites', 'help'].includes(route.query.pane) ? route.query.pane : 'home');
+// Public help may open immediately; account panels restore only after auth/data checks.
+const router = useRouter(), route = useRoute(), root = ref(null), pane = ref(route.query.pane === 'help' ? 'help' : 'home');
 const paneTrail = [];
-// 会话令牌由账户系统（#65）写入；没有令牌时整页保持界面预览，不发起资料请求。
+// 会话令牌由账户系统（#65）写入；没有令牌时不发受保护请求，界面进入登录引导而不是样例身份。
 const hasSession = ref(Boolean(readAccessToken()));
-const editor = createProfileEditor({ read: fetchProfile, write: updateProfile }, () => `${authState.revision}:${readAccessToken()}`, initialProfile);
+// 初始档案只保留头像与空文案：读取完成前不把演示昵称、简介当成账号资料。
+const editor = createProfileEditor({ read: fetchProfile, write: updateProfile }, () => `${authState.revision}:${readAccessToken()}`, { ...initialProfile, nickname: '', bio: '' });
 editor.state = reactive(editor.state);
-if (!hasSession.value) editor.state.interests = [...initialInterests];
 const { loading: profileLoading, loaded: profileLoaded, error: profileError, saving: profileSaving, saveError: profileSaveError, interests: selectedInterests } = toRefs(editor.state);
-const canEditProfile = computed(() => !hasSession.value || (profileLoaded.value && !profileLoading.value && !profileSaving.value));
+/** guest 未登录；loading 恢复会话或读取资料；error 读取失败可重试；ready 可使用账号功能。 */
+const sessionStatus = computed(() => {
+  if (!hasSession.value) return 'guest';
+  if (profileError.value) return 'error';
+  return profileLoaded.value && !profileLoading.value ? 'ready' : 'loading';
+});
+const canEditProfile = computed(() => sessionStatus.value === 'ready' && !profileSaving.value);
 const profile = editor.state.profile, profileDraft = editor.state.draft;
 const pickedInterests = computed(() => interests.filter(item => selectedInterests.value.includes(item.id)));
 const prefs = computed(() => preferenceState.value);
@@ -62,13 +70,40 @@ const favoritesSummary = computed(() => {
 onMounted(() => { if (readAccessToken()) void favorites.load(); });
 watch(() => authState.revision, () => { if (readAccessToken()) void favorites.load(); });
 function notify(text) { clearTimeout(noticeTimer); notice.value = text; noticeTimer = setTimeout(() => { notice.value = ''; }, 2400); }
+const authPanes = new Set(accountPanes);
+let guiding = false;
+/** 受保护面板统一走登录引导；只回跳“我的”站内目标，不渲染可提交的游客编辑器。 */
+async function requestLogin(paneId = 'home') {
+  if (guiding) return;
+  guiding = true;
+  const returnTo = paneId === 'home' || paneId === 'account' ? '/more' : `/more?pane=${paneId}`;
+  // 先退回普通首页：带着受保护 pane 的 query 返回时不会再次触发引导，避免来回循环。
+  paneTrail.length = 0; pane.value = 'home';
+  try {
+    if (route.query.pane) await router.replace('/more');
+    if (mounted && route.path === '/more') await router.push({ path: '/onboarding', query: { returnTo } });
+  } finally { guiding = false; }
+}
+const panelFromQuery = value => value === 'help' ? 'help' : accountPane(value);
+function restorePane() {
+  const target = panelFromQuery(route.query.pane);
+  if (!target || target === pane.value) return;
+  if (authPanes.has(target) && !hasSession.value) { void requestLogin(target); return; }
+  if (target === 'profile') { if (!canEditProfile.value) return; editor.begin(); }
+  pane.value = target;
+}
+watch(() => route.query.pane, (value, previous) => {
+  if (!panelFromQuery(value) && pane.value === panelFromQuery(previous)) { editor.cancel(); pane.value = 'home'; }
+  restorePane();
+});
 function open(id) {
   if (id === pane.value) return;
+  if (authPanes.has(id) && !hasSession.value) { requestLogin(id); return; }
   if ((id === 'profile' || id === 'interests') && !canEditProfile.value) return;
   paneTrail.push(pane.value);
   if (id === 'profile') editor.begin();
   pane.value = id;
-  if (id === 'favorites') router.replace({ path: '/more', query: { pane: 'favorites' } });
+  if (authPanes.has(id)) void router.replace({ path: '/more', query: { pane: id } });
 }
 function goBack() { if (pane.value === 'profile' && profileSaving.value) return; if (pane.value === 'profile') editor.cancel(); pane.value = paneTrail.pop() || 'home'; if (route.query.pane) router.replace('/more'); }
 const removeNativeBack = registerBackHandler(() => {
@@ -81,37 +116,65 @@ function forgetSession(message) {
   hasSession.value = false;
   clearSession();
   profileError.value = '';
+  editor.reset();
   notify(message);
 }
 let mounted = true;
 onBeforeUnmount(() => { mounted = false; });
 async function loadProfile() {
   if (!hasSession.value) return;
+  const identity = `${authState.revision}:${readAccessToken()}`;
+  if (!authState.user) {
+    profileLoading.value = true;
+    const user = await restoreSession();
+    if (!mounted || identity !== `${authState.revision}:${readAccessToken()}`) return;
+    if (!user) { profileLoading.value = false; profileError.value = '暂时无法恢复登录状态，请重试。'; return; }
+  }
   const result = await editor.load();
-  if (result && !result.ok && result.status === 401) forgetSession('登录状态已失效，当前为界面预览。');
+  if (result && !result.ok && result.status === 401) forgetSession('登录状态已失效，请重新登录。');
+  else if (result?.ok) {
+    restorePane();
+    await nextTick();
+    if (mounted && document.activeElement === document.body) root.value?.querySelector('h1')?.focus({ preventScroll: true });
+  }
 }
 onMounted(loadProfile);
+// 直接打开受保护子面板（如 #/more?pane=favorites）时先进入登录引导，不展示半登录界面。
+onMounted(restorePane);
+onMounted(() => nextTick(() => { if (pane.value === 'home') root.value?.querySelector('h1')?.focus({ preventScroll: true }); }));
 watch(() => authState.revision, () => {
+  const hadSession = hasSession.value;
   hasSession.value = Boolean(readAccessToken()); editor.reset(); clearTimeout(noticeTimer); notice.value = '';
-  if (pane.value === 'profile') { paneTrail.length = 0; pane.value = 'home'; }
-  if (hasSession.value) void loadProfile();
+  deleteOpen.value = false; deletePassword.value = ''; deleteError.value = ''; deleting.value = false;
+  if (authPanes.has(pane.value) || accountPane(route.query.pane)) {
+    paneTrail.length = 0; pane.value = 'home'; void router.replace('/more');
+  }
+  if (hasSession.value) { void loadProfile(); void refreshPreferences(); }
+  else if (hadSession) notify('登录状态已失效，请重新登录。');
 }, { flush: 'sync' });
 onBeforeUnmount(() => editor.reset());
 async function saveProfile() {
   if (!canEditProfile.value || !profileDraft.nickname.trim()) return;
-  if (!hasSession.value) {
-    Object.assign(profile, profileDraft);
-    paneTrail.length = 0; pane.value = 'home'; notify('已保存到界面（未登录，仅本页有效）');
-    return;
-  }
   if (await editor.save()) {
     paneTrail.length = 0; pane.value = 'home'; notify('资料已保存');
+    void router.replace('/more');
   }
 }
+async function interestsSaved() {
+  const revision = authState.revision;
+  paneTrail.length = 0; pane.value = 'home';
+  await router.replace('/more');
+  if (!mounted || revision !== authState.revision) return;
+  void loadProfile(); notify('兴趣与推荐偏好已保存');
+}
 async function signOut() {
+  const revision = authState.revision;
+  let failed = false;
   try { await logoutAccount(); }
-  catch { notify('已在本地退出；服务器会话将在过期后失效'); }
-  router.push('/onboarding');
+  catch { failed = true; }
+  if (!mounted || authState.revision !== revision + 1 || readAccessToken()) return;
+  paneTrail.length = 0; pane.value = 'home';
+  notify(failed ? '已在本地退出；服务器会话将在过期后失效' : '已退出登录');
 }
 function resetPasswordForm() {
   passwordGeneration++; changingPassword.value = false;
@@ -151,17 +214,20 @@ async function submitPassword() {
 }
 function openDelete() { deletePassword.value = ''; deleteError.value = ''; deleteOpen.value = true; }
 async function confirmDelete() {
+  if (deleting.value) return;
+  const revision = authState.revision;
   if (!deletePassword.value) { deleteError.value = '请输入登录密码以确认注销。'; return; }
   deleting.value = true; deleteError.value = '';
   try {
     await deleteAccount(deletePassword.value);
+    if (!mounted || authState.revision !== revision + 1 || readAccessToken()) return;
     deleteOpen.value = false; hasSession.value = false;
-    router.replace('/onboarding');
+    paneTrail.length = 0; pane.value = 'home';
     notify('账号已注销，账户与资料已删除');
   } catch (error) {
-    deleteError.value = error instanceof Error ? error.message : '注销失败，请稍后重试。';
+    if (mounted && revision === authState.revision) deleteError.value = error instanceof Error ? error.message : '注销失败，请稍后重试。';
   } finally {
-    deleting.value = false; deletePassword.value = '';
+    if (revision === authState.revision) { deleting.value = false; deletePassword.value = ''; }
   }
 }
 watch(pane, async () => {
@@ -175,21 +241,29 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
 <template>
   <ElasticList :key="pane" class="more-page" aria-label="个人资料与设置内容"><div ref="root" class="more-content">
     <template v-if="pane === 'home'">
-      <p v-if="profileLoading" class="profile-status" role="status">正在加载个人资料…</p>
-      <div v-else-if="profileError" class="profile-status">
+      <p v-if="sessionStatus === 'loading'" class="profile-status" role="status">正在加载个人资料…</p>
+      <div v-else-if="sessionStatus === 'error'" class="profile-status">
         <p role="alert">{{ profileError }}</p>
         <button type="button" @click="loadProfile">重新加载资料</button>
       </div>
-      <section class="profile-header" aria-label="个人资料">
+      <section v-else-if="sessionStatus === 'guest'" class="profile-header guest-header" aria-label="未登录">
+        <span v-sketch class="guest-avatar sketch" aria-hidden="true"><OnboardingIcon name="person" /></span>
+        <div class="profile-copy"><h1 tabindex="-1">还没有登录</h1><p class="profile-identity">登录后管理资料、兴趣和收藏</p></div>
+        <button v-sketch class="guest-login sketch pencil-fill" data-pencil="yellow" type="button" @click="requestLogin('home')">登录/注册</button>
+      </section>
+      <section v-else class="profile-header" aria-label="个人资料">
         <ProfileAvatar :kind="profile.avatar" />
-        <div class="profile-copy"><h1 tabindex="-1">{{ profile.nickname }}</h1><p class="profile-identity">北京大学 · {{ identityLabel }}</p><p class="profile-bio">{{ profile.bio || '在燕园，遇见更多有趣的事。' }}</p></div>
+        <div class="profile-copy"><h1 tabindex="-1">{{ profile.nickname || '完善你的资料' }}</h1><p class="profile-identity">北京大学 · {{ identityLabel }}</p><p class="profile-bio">{{ profile.bio || '还没有填写简介，可在编辑资料中完善。' }}</p></div>
         <button class="edit-profile" type="button" aria-label="编辑个人资料" :disabled="!canEditProfile" @click="open('profile')"><MoreIcon name="edit" /></button>
       </section>
       <section v-sketch class="interest-card sketch sketch-white" aria-labelledby="home-interest-title">
-        <header class="section-heading"><h2 id="home-interest-title">兴趣小档案</h2><button type="button" :disabled="!canEditProfile" @click="open('interests')">调整 <MoreIcon name="chevron" /></button></header>
-        <div v-if="pickedInterests.length" class="interest-tags" :class="{ muted: !prefs.personalized }"><span v-for="item in pickedInterests" :key="item.id" v-sketch class="interest-tag sketch pencil-fill" :data-pencil="item.pencil"><OnboardingIcon :name="item.icon" />{{ item.label }}</span></div>
-        <p v-else class="empty-interests">还没圈定兴趣？点击“调整”，找到喜欢的事。</p>
-        <p class="card-footnote">{{ prefs.personalized ? '把喜欢的事，留一点位置。' : '个性化推荐已关闭，点击调整可重新开启。' }}</p>
+        <header class="section-heading"><h2 id="home-interest-title">兴趣小档案</h2><button type="button" :disabled="sessionStatus === 'loading' || sessionStatus === 'error'" @click="open('interests')">调整 <MoreIcon name="chevron" /></button></header>
+        <p v-if="sessionStatus === 'guest'" class="empty-interests">登录后设置兴趣，获得更合心意的推荐。</p>
+        <template v-else>
+          <div v-if="pickedInterests.length" class="interest-tags" :class="{ muted: !prefs.personalized }"><span v-for="item in pickedInterests" :key="item.id" v-sketch class="interest-tag sketch pencil-fill" :data-pencil="item.pencil"><OnboardingIcon :name="item.icon" />{{ item.label }}</span></div>
+          <p v-else class="empty-interests">还没圈定兴趣？点击“调整”，找到喜欢的事。</p>
+          <p class="card-footnote">{{ prefs.personalized ? '把喜欢的事，留一点位置。' : '个性化推荐已关闭，点击调整可重新开启。' }}</p>
+        </template>
       </section>
       <button v-sketch class="favorites-entry sketch pencil-fill" data-pencil="yellow" type="button" @click="open('favorites')"><MoreIcon name="heart" /><span><strong>收藏列表</strong><small>{{ favoritesSummary }}</small></span><MoreIcon class="row-chevron" name="chevron" /></button>
       <RouterLink class="feedback-history-entry" to="/feedback">我的反馈 · 查看历史与处理进度 →</RouterLink>
@@ -209,12 +283,14 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <p v-if="profileSaveError" role="alert">{{ profileSaveError }}</p>
         <button type="button" :disabled="profileSaving" @click="goBack">取消</button>
       </form>
-      <PersonalizationSettings v-else-if="pane === 'interests'" section="interests" @saved="loadProfile(); pane = 'home'; notify('兴趣与推荐偏好已保存')" />
+      <PersonalizationSettings v-else-if="pane === 'interests'" section="interests" @saved="interestsSaved" />
       <FavoritesList v-else-if="pane === 'favorites'" @remove="notify" />
       <PersonalizationSettings v-else-if="pane === 'permissions'" section="notifications" @saved="notify('通知偏好已保存')" />
       <section v-else-if="pane === 'account'" aria-label="账户与隐私设置">
         <h2 class="field-heading">账户信息</h2>
-        <dl class="account-info"><div><dt>账户 ID</dt><dd>{{ authState.user?.id || '演示账户' }}</dd></div><div><dt>登录邮箱</dt><dd>{{ authState.user?.email || '未登录' }}</dd></div></dl>
+        <dl v-if="authState.user" class="account-info"><div><dt>账户 ID</dt><dd>{{ authState.user.id }}</dd></div><div><dt>登录邮箱</dt><dd>{{ authState.user.email }}</dd></div></dl>
+        <div v-else-if="hasSession" class="profile-status" role="status"><p>{{ profileError || '正在恢复账户信息…' }}</p><button v-if="profileError" type="button" @click="loadProfile">重新读取账户信息</button></div>
+        <p v-else class="guest-guide">登录后可查看账户信息、修改密码和注销账号。<button v-sketch class="guest-login sketch" data-pencil="yellow" type="button" @click="requestLogin('account')">登录/注册</button></p>
         <h2 class="field-heading spaced-heading">定位权限</h2>
         <div class="switch-row"><span><strong>使用定位发现附近活动</strong><small>开启后用于附近查询及智能助手；仍需系统授权</small></span><PreferenceSwitch :model-value="locationEnabled" label="使用定位发现附近活动" @update:model-value="setLocationEnabled" /></div>
         <p class="small-note" role="status">{{ locationStatus }}</p>
@@ -222,9 +298,10 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <p class="small-note">当前校区：北京大学燕园校区</p>
         <h2 class="field-heading spaced-heading">推荐数据偏好</h2><p class="small-note">你来决定，推荐可以参考哪些信息。</p>
         <button type="button" @click="open('interests')">修改身份、兴趣和推荐使用偏好</button>
+        <template v-if="authState.user">
         <h2 class="field-heading spaced-heading">修改密码</h2>
         <p class="small-note">修改成功后当前设备保持登录，其他设备上的登录会被撤销。</p>
-        <button v-if="!passwordOpen" v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="openPassword">修改密码</button>
+        <button v-if="!passwordOpen" v-sketch class="secondary-button sketch" type="button" @click="openPassword">修改密码</button>
         <form v-else @submit.prevent="submitPassword">
           <label class="form-field"><span>当前密码</span><div v-sketch class="field-outline sketch"><input v-model="currentPassword" :disabled="changingPassword" type="password" autocomplete="current-password" aria-label="当前密码" placeholder="当前登录密码" /></div></label>
           <label class="form-field"><span>新密码</span><div v-sketch class="field-outline sketch"><input v-model="newPassword" :disabled="changingPassword" type="password" autocomplete="new-password" aria-label="新密码" placeholder="10–128 位，且不同于当前密码" /></div></label>
@@ -233,7 +310,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
           <button v-sketch class="secondary-button sketch" type="button" :disabled="changingPassword" @click="cancelPassword">取消</button>
           <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="changingPassword || !currentPassword || !newPassword || !confirmPassword">{{ changingPassword ? '正在修改…' : '保存新密码' }}</button>
         </form>
-        <button v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="signOut"><MoreIcon name="logout" />退出登录</button>
+        <button v-sketch class="secondary-button sketch" type="button" @click="signOut"><MoreIcon name="logout" />退出登录</button>
         <h2 class="field-heading spaced-heading">注销账号</h2>
         <p class="small-note">注销会永久删除账户、个人资料、对话、收藏、反馈及其处理记录，无法恢复；退出登录只结束当前会话，不会删除账户。</p>
         <button v-if="!deleteOpen" v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="openDelete">注销账号</button>
@@ -243,6 +320,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
           <button v-sketch class="secondary-button sketch" type="button" :disabled="deleting" @click="deleteOpen = false">取消</button>
           <button v-sketch class="primary-button sketch" data-pencil="pink" type="submit" :disabled="deleting || !deletePassword">{{ deleting ? '正在注销…' : '确认注销' }}</button>
         </form>
+        </template>
       </section>
       <section v-else-if="pane === 'appearance'" aria-label="界面风格选择">
         <p class="pane-lede">用喜欢的颜色，打开校园生活。</p>
@@ -275,6 +353,12 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
 .edit-profile:disabled, .section-heading button:disabled { opacity: .45; cursor: default; }
 .interest-tags.muted { opacity: .5; }
 .profile-header { position: relative; display: flex; align-items: center; gap: 13px; margin: 2px 0 21px; padding: 7px 3px; min-height: 106px; }
+.guest-header { min-height: 96px; }
+.guest-avatar { display: grid; place-items: center; width: 74px; height: 74px; flex: none; background: transparent; color: var(--muted); }
+.guest-avatar :deep(.ob-icon) { width: 34px; height: 34px; }
+.guest-login { flex: none; min-height: 44px; padding: 10px 16px; border: 0; background: transparent; font-size: 14px; }
+.guest-guide { margin: 8px 3px 0; font-size: 13px; line-height: 1.9; color: var(--muted); }
+.guest-guide .guest-login { display: block; margin-top: 10px; }
 .profile-copy { flex: 1; min-width: 0; padding-right: 23px; }.profile-copy h1 { margin: 0 0 9px; font-size: 24px; line-height: 1.35; letter-spacing: 0; overflow-wrap: anywhere; -webkit-text-stroke: 0; }
 .profile-identity { margin: 0; font-size: 12px; color: var(--muted); }.profile-bio { margin: 9px 0 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .edit-profile { position: absolute; right: -3px; top: 1px; display: grid; place-items: center; width: 44px; height: 44px; padding: 11px; border: 0; background: transparent; }.edit-profile .more-icon { width: 21px; height: 21px; }

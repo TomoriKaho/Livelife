@@ -1,6 +1,6 @@
 // Run from an isolated, fully mounted Vite calendar tab; no real account is used.
 import router from '../src/router/index.ts';
-import { authState, deleteAccount, writeAuthToken } from '../src/api/auth.ts';
+import { authState, deleteAccount, restoreSession, writeAuthToken } from '../src/api/auth.ts';
 import { fetchProfile, updateProfile } from '../src/api/profile.ts';
 import { androidState } from '../src/platform/android-config.ts';
 import { previewState } from '../src/platform/runtime-config.ts';
@@ -22,7 +22,8 @@ async function withProfileFixture(check) {
   const fixture = { profile: { display_name: '回归测试用户', bio: '', interests: [], avatar_id: 'student' }, deleteStatus: 400, deleteNetworkError: false,
     sha: 'a'.repeat(40), profileRequests: 0, profilePatches: [], profileStatus: 200, profileNetworkError: false,
     profileReadGate: null, releaseProfileRead: null, status: null, statusOffline: false,
-    passwordStatus: 204, passwordRequests: 0, passwordResponses: 0, passwordGate: null, releasePassword: null, passwordNetworkError: false };
+    passwordStatus: 204, passwordRequests: 0, passwordResponses: 0, passwordGate: null, releasePassword: null, passwordNetworkError: false,
+    authStatus: 200, authGate: null, releaseAuth: null, authRequests: 0 };
   try {
     await router.push('/calendar');
     previewState.enabled = false; androidState.config = null;
@@ -47,8 +48,23 @@ async function withProfileFixture(check) {
         return fixture.deleteStatus === 204 ? new Response(null, { status: 204 })
           : Response.json({ detail: 'Password is incorrect' }, { status: fixture.deleteStatus });
       }
+      if (path.endsWith('/auth/me')) {
+        const user = { ...(authState.user || { id: '00000000-0000-4000-8000-000000000120', email: 'test@pku.edu.cn' }) };
+        const status = fixture.authStatus; fixture.authRequests++;
+        await fixture.authGate; return Response.json(user, { status });
+      }
+      if (path.endsWith('/preferences/me')) {
+        if (init?.method === 'PATCH') {
+          if (fixture.profileStatus === 401) return Response.json({}, { status: 401 });
+          const patch = JSON.parse(init.body);
+          if (patch.interests) { fixture.profile.interests = patch.interests; fixture.profilePatches.push({interests:patch.interests}); }
+        }
+        return Response.json({ identity:'unspecified',personalized:true,direction:'interest',use_identity:true,use_interests:true,reminders:false,recommendations:false,advance_minutes:30,quiet:false,onboarding_completed:true });
+      }
+      if (path.endsWith('/profile/interests')) return Response.json([{tag:'music',label:'音乐'}]);
       if (path.endsWith('/profile/me')) {
         fixture.profileRequests++;
+        const snapshot = structuredClone(fixture.profile);
         if (init?.method !== 'PATCH') await fixture.profileReadGate;
         if (fixture.profileNetworkError) throw new TypeError('Test profile unavailable');
         if (fixture.profileStatus !== 200) return Response.json({ detail: 'Test profile failure' }, { status: fixture.profileStatus });
@@ -57,7 +73,7 @@ async function withProfileFixture(check) {
           fixture.profilePatches.push(patch);
           Object.assign(fixture.profile, patch);
         }
-        return Response.json(fixture.profile, { headers: fixture.sha === null ? {} : { 'X-Livelife-Backend-SHA': fixture.sha } });
+        return Response.json(init?.method === 'PATCH' ? fixture.profile : snapshot, { headers: fixture.sha === null ? {} : { 'X-Livelife-Backend-SHA': fixture.sha } });
       }
       return originalFetch(url, init);
     };
@@ -65,6 +81,7 @@ async function withProfileFixture(check) {
   } finally {
     fixture.releaseProfileRead?.();
     fixture.releasePassword?.();
+    fixture.releaseAuth?.();
     await router.push('/calendar'); window.fetch = originalFetch; authState.user = user;
     if (local === null) localStorage.removeItem(key); else localStorage.setItem(key, local);
     if (session === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, session);
@@ -94,8 +111,8 @@ export async function verifyPasswordSession() {
     await waitFor(() => input('当前密码')); fill('A');
     writeAuthToken(null);
     await waitFor(() => !input('当前密码'));
-    assert(button('修改密码').disabled, 'Logout left a password form available');
-    identity('B'); await frame(); button('修改密码').click();
+    assert(!button('修改密码') && document.querySelector('#app .guest-guide'), 'Logout left password controls available');
+    identity('B'); await waitFor(() => button('修改密码')); button('修改密码').click();
     await waitFor(() => input('当前密码')); fill('B'); await frame();
     fixture.passwordGate = new Promise(resolve => { fixture.releasePassword = resolve; });
     button('保存新密码').click();
@@ -108,7 +125,7 @@ export async function verifyPasswordSession() {
     fixture.passwordStatus = 401; fixture.passwordGate = null;
     await frame(); button('保存新密码').click();
     await waitFor(() => !input('当前密码'));
-    assert(authState.user === null && button('修改密码').disabled, '401 retained sensitive form input');
+    assert(authState.user === null && !button('修改密码') && document.querySelector('#app .guest-guide'), '401 retained sensitive form controls');
     assert(document.querySelector('#app .more-notice')?.textContent.includes('重新登录'), '401 did not explain how to recover');
     return ['logout and account switch clear passwords; stale success cannot affect a new form; 401 closes the form'];
   });
@@ -169,16 +186,16 @@ export async function verifyProfileLoading() {
     await waitFor(() => document.querySelector('#app .profile-status'));
     const edit = () => document.querySelector('#app .edit-profile');
     const adjust = () => document.querySelector('#app .section-heading button');
-    assert(edit().disabled && adjust().disabled, 'Profile editors are available before data loads');
-    edit().click(); adjust().click();
-    assert(!document.querySelector('#app .profile-form, #app .interest-preferences'), 'An editor opened with demo data');
+    assert(!edit() && adjust().disabled, 'Profile editors are available before data loads');
+    adjust().click();
+    assert(!document.querySelector('#app .profile-form, #app .personal-settings form'), 'An editor opened with demo data');
     fixture.releaseProfileRead();
     await waitFor(() => !adjust().disabled);
     adjust().click();
-    await waitFor(() => document.querySelector('#app .interest-preferences'));
-    const selected = [...document.querySelectorAll('#app .interest-option[aria-pressed="true"]')];
-    assert(selected.length === 1 && selected[0].textContent.includes('音乐演出'), 'Editor did not receive loaded interests');
-    document.querySelector('#app .save-interests').click();
+    await waitFor(() => document.querySelector('#app .personal-settings form'));
+    const selected = [...document.querySelectorAll('#app .interest-grid input:checked')];
+    assert(selected.length === 1 && selected[0].parentElement.textContent.includes('音乐'), 'Editor did not receive loaded interests');
+    document.querySelector('#app .personal-settings .save').click();
     await waitFor(() => document.querySelector('#app .profile-header'));
     assert(JSON.stringify(fixture.profilePatches) === JSON.stringify([{ interests: ['music'] }]), 'Saving replaced server interests with demo tags');
     // Both server and network failures must leave editors locked until a successful retry.
@@ -187,10 +204,10 @@ export async function verifyProfileLoading() {
       fixture.profileStatus = network ? 200 : 503; fixture.profileNetworkError = network;
       await router.push('/more');
       await waitFor(() => document.querySelector('#app .profile-status [role="alert"]'));
-      assert(edit().disabled && adjust().disabled, 'Failed loading unlocked demo data for persistence');
+      assert(!edit() && adjust().disabled, 'Failed loading unlocked demo data for persistence');
       fixture.profileStatus = 200; fixture.profileNetworkError = false;
       document.querySelector('#app .profile-status button').click();
-      await waitFor(() => !edit().disabled);
+      await waitFor(() => edit() && !edit().disabled);
       assert(document.querySelectorAll('#app .interest-tag').length === 1, 'Retry failed to restore saved interests');
       edit().click();
       await waitFor(() => document.querySelector('#app input[aria-label="昵称"]'));
@@ -213,28 +230,26 @@ export async function verifyExpiredProfileSession() {
       if (operation !== 'read') {
         await waitFor(() => document.querySelector('#app .edit-profile')?.disabled === false);
         document.querySelector(operation === 'profile' ? '#app .edit-profile' : '#app .section-heading button').click();
-        await waitFor(() => document.querySelector(operation === 'profile' ? '#app .profile-form' : '#app .interest-preferences'));
+        await waitFor(() => document.querySelector(operation === 'profile' ? '#app .profile-form' : '#app .personal-settings form'));
         fixture.profileStatus = 401;
         if (operation === 'profile') document.querySelector('#app .profile-form').requestSubmit();
-        else document.querySelector('#app .save-interests').click();
+        else document.querySelector('#app .personal-settings .save').click();
       }
       await waitFor(() => localStorage.getItem(key) === null && sessionStorage.getItem(key) === null);
       assert(authState.user === null, `${operation} failure left the current user logged in`);
-      if (operation !== 'read') {
-        document.querySelector('#app .back-button').click();
-        await waitFor(() => document.querySelector('#app .profile-header'));
-      }
+      await waitFor(() => document.querySelector('#app .guest-header'));
       [...document.querySelectorAll('#app .menu-row')].find(button => button.textContent.includes('账户与隐私')).click();
-      await waitFor(() => document.querySelector('#app .account-info'));
-      assert(document.querySelector('#app .account-info').textContent.includes('未登录'), 'Expired account still displays the old email');
-      const buttons = [...document.querySelectorAll('#app button')].filter(button => ['退出登录', '注销账号'].includes(button.textContent.trim()));
-      assert(buttons.length === 2 && buttons.every(button => button.disabled), 'Expired account actions remain enabled');
+      await waitFor(() => document.querySelector('#app .guest-guide'));
+      assert(!document.querySelector('#app .account-info'), 'Expired account still displays the old email');
+      const actions = [...document.querySelectorAll('#app button')].filter(button => ['退出登录', '注销账号'].includes(button.textContent.trim()));
+      assert(actions.length === 0, 'Expired account actions remain available');
     }
     await router.push('/calendar');
     await router.push('/more');
-    await waitFor(() => document.querySelector('#app .edit-profile'));
-    assert(!document.querySelector('#app .edit-profile').disabled, 'Unsigned interface preview was blocked');
-    return ['GET/PATCH 401 clear both token stores and current user; account actions disabled; unsigned preview remains editable'];
+    await waitFor(() => document.querySelector('#app .guest-header'));
+    assert(!document.querySelector('#app .edit-profile, #app .profile-form'), 'Signed-out page still offers a profile editor');
+    assert([...document.querySelectorAll('#app button')].some(button => button.textContent.trim() === '登录/注册'), 'Signed-out page has no login entry');
+    return ['GET/PATCH 401 clear both token stores and current user; account actions removed; signed-out page offers login instead of an editor'];
   });
 }
 
@@ -324,5 +339,98 @@ export async function verifyAvatarSelection() {
     edit().click(); await waitFor(() => choose('小树叶'));
     assert(choose('小树叶').getAttribute('aria-pressed') === 'true', 'Reentry did not restore avatar');
     return 'avatar selection, cancel, failure, save and reentry passed (mock API)';
+  });
+}
+
+export async function verifyGuestState() {
+  const key = 'livelife.auth.token', originalRoute = router.currentRoute.value.fullPath;
+  const local = localStorage.getItem(key), session = sessionStorage.getItem(key), user = authState.user;
+  try {
+    localStorage.removeItem(key); sessionStorage.removeItem(key); authState.user = null;
+    await router.push('/calendar');
+    await router.push('/more');
+    await waitFor(() => document.querySelector('#app .guest-header'));
+    const login = () => [...document.querySelectorAll('#app button')].find(button => button.textContent.trim() === '登录/注册');
+    assert(!document.querySelector('#app .edit-profile, #app .profile-form'), 'Guest page offers a profile editor');
+    assert(!document.querySelector('#app .guest-header h1')?.textContent.includes('燕园'), 'Guest page renders the demo identity');
+    assert(login(), 'Guest page has no login entry');
+    document.querySelector('#app .favorites-entry').click();
+    await waitFor(() => router.currentRoute.value.path === '/onboarding');
+    assert(router.currentRoute.value.query.returnTo === '/more?pane=favorites', 'Guest entry lost the return target');
+    const cancel = [...document.querySelectorAll('#app button')].find(button => button.textContent.trim().startsWith('暂不登录'));
+    assert(cancel, 'Login page has no guest exit');
+    cancel.click();
+    await waitFor(() => router.currentRoute.value.path === '/more');
+    await waitFor(() => document.querySelector('#app .guest-header'));
+    for (const pane of ['favorites', 'profile', 'interests', 'permissions']) {
+      await router.push(`/more?pane=${pane}`);
+      await waitFor(() => router.currentRoute.value.path === '/onboarding');
+      router.back();
+      await waitFor(() => router.currentRoute.value.path === '/more');
+      await waitFor(() => document.querySelector('#app .guest-header'));
+      assert(!router.currentRoute.value.query.pane, 'Back returned to an unclean protected history entry');
+    }
+    return ['guest page shows a neutral identity with a login entry; a protected pane routes to login; cancel returns to /more without looping'];
+  } finally {
+    await router.push('/calendar'); authState.user = user;
+    if (local === null) localStorage.removeItem(key); else localStorage.setItem(key, local);
+    if (session === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, session);
+    await router.push(originalRoute);
+  }
+}
+
+export async function verifyAccountPanels() {
+  return withProfileFixture(async fixture => {
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const openMenu = text => [...document.querySelectorAll('#app .menu-row')].find(b => b.textContent.includes(text)).click();
+    for (const target of ['profile', 'interests', 'permissions', 'favorites']) {
+      await router.push('/calendar'); await router.push(`/more?pane=${target}`);
+      await waitFor(() => document.querySelector('#app .pane-heading'));
+      const titles = {profile:'编辑资料',interests:'兴趣小档案',permissions:'通知设置',favorites:'收藏列表'};
+      assert(document.querySelector('#app .pane-heading h1').textContent === titles[target], `Lost ${target} return target`);
+      if (target === 'profile') assert(document.querySelector('#app input[aria-label="昵称"]').value === fixture.profile.display_name, 'Editor opened before saved data loaded');
+      writeAuthToken(null); await waitFor(() => document.querySelector('#app .guest-header'));
+      assert(!document.querySelector('#app .profile-form, #app .personal-settings, #app .favorites-list'), 'Expired account retained a protected panel');
+      writeAuthToken('profile-test-only'); authState.user = {id:crypto.randomUUID(),email:'test@pku.edu.cn'}; await frame();
+    }
+    await router.push('/calendar'); await router.push('/more');
+    await waitFor(() => document.querySelector('#app .profile-bio'));
+    assert(document.querySelector('#app .profile-bio').textContent.includes('还没有填写简介'), 'Empty bio became a demo biography');
+    await router.push('/calendar');
+    fixture.profileReadGate = new Promise(resolve => { fixture.releaseProfileRead = resolve; });
+    const requests = fixture.profileRequests;
+    await router.push('/more'); await waitFor(() => fixture.profileRequests > requests);
+    fixture.profile = { ...fixture.profile, display_name:'另一个真实账号', bio:'新账号简介', interests:[] };
+    fixture.profileReadGate = null;
+    writeAuthToken('profile-account-B'); authState.user = {id:crypto.randomUUID(),email:'test@pku.edu.cn'};
+    await waitFor(() => document.querySelector('#app .profile-header h1')?.textContent === '另一个真实账号');
+    fixture.releaseProfileRead(); await frame(); await frame();
+    assert(document.querySelector('#app .profile-header h1')?.textContent === '另一个真实账号', 'Late account A response replaced account B');
+    // A failed restoration must not discard a recoverable credential.
+    await router.push('/calendar'); authState.user = null; fixture.authStatus = 503;
+    await router.push('/more'); await waitFor(() => document.querySelector('#app .profile-status [role="alert"]'));
+    assert((localStorage.getItem('livelife.auth.token') || sessionStorage.getItem('livelife.auth.token')) === 'profile-account-B', '503 cleared the stored credential');
+    fixture.authStatus = 200; document.querySelector('#app .profile-status button').click();
+    await waitFor(() => document.querySelector('#app .profile-bio'));
+    openMenu('账户与隐私'); await waitFor(() => document.querySelector('#app .account-info'));
+    assert(document.querySelector('#app .account-info').textContent.includes('test@pku.edu.cn'), 'Retry did not restore the account identity');
+    return ['all four return panels; editor initialized after load; expiry removes protected panels; empty bio; 503 restoration retry'];
+  });
+}
+
+export async function verifyAccountRestoration() {
+  return withProfileFixture(async fixture => {
+    fixture.authStatus = 401;
+    fixture.authGate = new Promise(resolve => { fixture.releaseAuth = resolve; });
+    const pending = restoreSession();
+    await waitFor(() => fixture.authRequests === 1);
+    writeAuthToken('profile-test-only', true);
+    const next = {id:crypto.randomUUID(),email:'new-session@pku.edu.cn'}; authState.user = next;
+    fixture.releaseAuth(); await pending;
+    assert(localStorage.getItem('livelife.auth.token') === 'profile-test-only' && authState.user.id === next.id, 'Late 401 removed a newer identity with the same token');
+    fixture.authGate = null;
+    await restoreSession();
+    assert(!localStorage.getItem('livelife.auth.token') && authState.user === null, 'Current 401 did not clear identity');
+    return ['late restore 401 cannot remove a new identity; current 401 clears the session'];
   });
 }
