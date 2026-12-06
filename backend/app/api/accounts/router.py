@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,7 @@ from app.schemas.accounts import (
     AccountDeletionRequest,
     EmailRequest,
     LoginRequest,
+    PasswordChangeRequest,
     RegistrationRequest,
     SessionResponse,
     UserResponse,
@@ -113,7 +114,9 @@ def login(
             raise HTTPException(status_code=403, detail="Test login is disabled")
         user = get_test_user(session)
     else:
-        user = session.scalar(select(User).where(User.email == payload.email))
+        # Serialize password verification + session creation with password changes.
+        # A login verified before a change must not mint a fresh token afterwards.
+        user = session.scalar(select(User).where(User.email == payload.email).with_for_update())
         valid = (
             verify_password(payload.password, user.password_hash)
             if user
@@ -174,6 +177,72 @@ def logout(
         if record is not None:
             record.revoked_at = datetime.now(UTC)
             session.commit()
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
+
+
+@router.post(
+    "/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        400: {"description": "Current password is incorrect"},
+        401: {"description": "Authentication required or session invalid"},
+        503: {"description": "Database is not configured"},
+    },
+)
+def change_password(
+    payload: PasswordChangeRequest,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """修改密码：校验当前密码后更新，并撤销该账号的其他有效会话。"""
+
+    # Authentication dependencies may have read an older password/session before
+    # waiting for another change. Refresh under the account lock, then recheck.
+    user = session.scalar(
+        select(User)
+        .where(User.id == user.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    current_hash = token_digest(credentials.credentials) if credentials is not None else None
+    current_session = (
+        session.scalar(
+            select(UserSession.id)
+            .where(
+                UserSession.user_id == user.id,
+                UserSession.token_hash == current_hash,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > utcnow(),
+            )
+            .with_for_update()
+        )
+        if user is not None and current_hash is not None
+        else None
+    )
+    if current_session is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Session is invalid or expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.password_hash.startswith("scrypt$") or not verify_password(
+        payload.current_password, user.password_hash
+    ):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    user.password_hash = password_hash(payload.new_password)
+    session.execute(
+        update(UserSession)
+        .where(
+            UserSession.user_id == user.id,
+            UserSession.token_hash != current_hash,
+            UserSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=utcnow())
+    )
+    session.commit()
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 

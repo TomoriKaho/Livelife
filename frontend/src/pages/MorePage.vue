@@ -23,7 +23,7 @@ import MoreIcon from './more/MoreIcon.vue';
 import PreferenceSwitch from './more/PreferenceSwitch.vue';
 import InterestPreferences from './more/InterestPreferences.vue';
 import { initialProfile, initialInterests, menuItems, titles } from './more/demo.js';
-import { authState, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
+import { authState, changePassword, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
 
 const showInternalTools = import.meta.env.VITE_INTERNAL_TOOLS === 'true';
 const HelloConnectionTest = showInternalTools
@@ -45,6 +45,8 @@ const advance = ref('30分钟'), recommendationMode = ref('interest');
 const notice = ref('');
 let noticeTimer;
 const deleteOpen = ref(false), deletePassword = ref(''), deleteError = ref(''), deleting = ref(false);
+const passwordOpen = ref(false), currentPassword = ref(''), newPassword = ref(''), confirmPassword = ref(''), passwordError = ref(''), changingPassword = ref(false);
+let passwordGeneration = 0;
 const favoritesSummary = computed(() => {
   void authState.revision;
   if (!readAccessToken()) return '登录后查看自己的收藏';
@@ -136,6 +138,42 @@ async function signOut() {
   catch { notify('已在本地退出；服务器会话将在过期后失效'); }
   router.push('/onboarding');
 }
+function resetPasswordForm() {
+  passwordGeneration++; changingPassword.value = false;
+  passwordOpen.value = false; currentPassword.value = ''; newPassword.value = ''; confirmPassword.value = ''; passwordError.value = '';
+}
+watch(() => authState.revision, () => {
+  const wasOpen = passwordOpen.value;
+  resetPasswordForm();
+  if (wasOpen && !readAccessToken()) notify('登录状态已失效，请重新登录后修改密码');
+}, { flush: 'sync' });
+onBeforeUnmount(resetPasswordForm);
+function openPassword() { resetPasswordForm(); passwordOpen.value = true; }
+function cancelPassword() { resetPasswordForm(); }
+async function submitPassword() {
+  if (changingPassword.value) return;
+  const token = readAccessToken(), revision = authState.revision;
+  if (!token || !authState.user) { resetPasswordForm(); return; }
+  passwordError.value = '';
+  if (!currentPassword.value) { passwordError.value = '请输入当前密码。'; return; }
+  if (newPassword.value.length < 10 || newPassword.value.length > 128) { passwordError.value = '新密码需为 10–128 位。'; return; }
+  if (newPassword.value !== confirmPassword.value) { passwordError.value = '两次输入的新密码不一致。'; return; }
+  if (newPassword.value === currentPassword.value) { passwordError.value = '新密码不能与当前密码相同。'; return; }
+  changingPassword.value = true;
+  const generation = ++passwordGeneration;
+  const isCurrent = () => mounted && generation === passwordGeneration
+    && revision === authState.revision && token === readAccessToken();
+  try {
+    await changePassword(currentPassword.value, newPassword.value);
+    if (!isCurrent()) return;
+    resetPasswordForm();
+    notify('密码已修改，其他设备上的登录已撤销');
+  } catch (error) {
+    if (isCurrent()) passwordError.value = error instanceof Error ? error.message : '修改失败，请稍后重试。';
+  } finally {
+    if (isCurrent()) changingPassword.value = false;
+  }
+}
 function openDelete() { deletePassword.value = ''; deleteError.value = ''; deleteOpen.value = true; }
 async function confirmDelete() {
   if (!deletePassword.value) { deleteError.value = '请输入登录密码以确认注销。'; return; }
@@ -152,6 +190,7 @@ async function confirmDelete() {
   }
 }
 watch(pane, async () => {
+  if (pane.value !== 'account') resetPasswordForm();
   await nextTick();
   root.value?.querySelector('h1')?.focus({ preventScroll: true });
 });
@@ -215,6 +254,17 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <div class="switch-row"><span><strong>使用校园身份</strong><small>根据学生、教职工等身份筛选信息</small></span><PreferenceSwitch v-model="prefs.useIdentity" label="推荐使用校园身份" /></div>
         <div class="switch-row"><span><strong>使用兴趣标签</strong><small>根据你圈选的兴趣调整推荐</small></span><PreferenceSwitch v-model="prefs.useInterests" label="推荐使用兴趣标签" /></div>
         <p class="preview-note">个人资料与推荐偏好仍为界面预览。</p>
+        <h2 class="field-heading spaced-heading">修改密码</h2>
+        <p class="small-note">修改成功后当前设备保持登录，其他设备上的登录会被撤销。</p>
+        <button v-if="!passwordOpen" v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="openPassword">修改密码</button>
+        <form v-else @submit.prevent="submitPassword">
+          <label class="form-field"><span>当前密码</span><div v-sketch class="field-outline sketch"><input v-model="currentPassword" :disabled="changingPassword" type="password" autocomplete="current-password" aria-label="当前密码" placeholder="当前登录密码" /></div></label>
+          <label class="form-field"><span>新密码</span><div v-sketch class="field-outline sketch"><input v-model="newPassword" :disabled="changingPassword" type="password" autocomplete="new-password" aria-label="新密码" placeholder="10–128 位，且不同于当前密码" /></div></label>
+          <label class="form-field"><span>确认新密码</span><div v-sketch class="field-outline sketch"><input v-model="confirmPassword" :disabled="changingPassword" type="password" autocomplete="new-password" aria-label="确认新密码" placeholder="再次输入新密码" /></div></label>
+          <p v-if="passwordError" class="small-note" role="alert">{{ passwordError }}</p>
+          <button v-sketch class="secondary-button sketch" type="button" :disabled="changingPassword" @click="cancelPassword">取消</button>
+          <button v-sketch class="primary-button sketch" data-pencil="yellow" type="submit" :disabled="changingPassword || !currentPassword || !newPassword || !confirmPassword">{{ changingPassword ? '正在修改…' : '保存新密码' }}</button>
+        </form>
         <button v-sketch class="secondary-button sketch" type="button" :disabled="!authState.user" @click="signOut"><MoreIcon name="logout" />退出登录</button>
         <h2 class="field-heading spaced-heading">注销账号</h2>
         <p class="small-note">注销会永久删除账户、个人资料、对话、收藏、反馈及其处理记录，无法恢复；退出登录只结束当前会话，不会删除账户。</p>

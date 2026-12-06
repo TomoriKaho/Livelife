@@ -69,3 +69,18 @@ class AccountDeletionRequest(BaseModel):
     """注销账号的二次确认凭据。"""
 
     password: str = Field(min_length=1, max_length=128)
+
+
+class PasswordChangeRequest(BaseModel):
+    """修改密码：当前密码二次确认，新密码沿用注册强度规则。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_change(self) -> "PasswordChangeRequest":
+        if self.current_password == self.new_password:
+            raise ValueError("New password must differ from the current password")
+        return self
