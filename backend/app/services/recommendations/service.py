@@ -72,6 +72,7 @@ def recommend(
     if not personal:
         latitude = longitude = None
     identity = prefs.identity if personal and prefs.use_identity else "unspecified"
+    explore = bool(personal and tags and prefs.direction == "explore")
     missing = 0
     classifications = {
         row.information_id: row for row in session.scalars(select(ContentClassification))
@@ -137,7 +138,11 @@ def recommend(
                 reasons.append(f"距所提供位置约 {round(distance)} 米")
                 score += 1 / (1 + distance / 500)
             if not reasons:
-                reasons = ["近期校园活动" if is_event else "近期公开内容"]
+                reasons = (
+                    ["拓展兴趣的校园新发现"]
+                    if explore
+                    else ["近期校园活动" if is_event else "近期公开内容"]
+                )
             data = {
                 "id": str(item.id),
                 "kind": "activity" if is_event else "article",
@@ -159,9 +164,34 @@ def recommend(
                 "evidence": matched,
                 "classification": "agent" if result else "general",
             }
-            yield (score, reference, str(item.id)), data
+            yield (score, reference, str(item.id)), data, bool(matched)
 
-    selected = heapq.nlargest(offset + limit + 1, candidates(), key=lambda pair: pair[0])
+    count = offset + limit + 1
+    if explore:
+        # Keep pagination stable while reserving every third slot for discovery.
+        # Each bounded heap retains only the prefix needed by this request.
+        matched, discovery = [], []
+        for rank, data, has_match in candidates():
+            bucket = matched if has_match else discovery
+            heapq.heappush(bucket, (rank, data))
+            if len(bucket) > count:
+                heapq.heappop(bucket)
+        matched.sort(reverse=True)
+        discovery.sort(reverse=True)
+        selected = []
+        left = right = 0
+        while len(selected) < count and (left < len(matched) or right < len(discovery)):
+            if right < len(discovery) and (len(selected) % 3 == 2 or left == len(matched)):
+                selected.append(discovery[right])
+                right += 1
+            else:
+                selected.append(matched[left])
+                left += 1
+    else:
+        selected = [
+            (rank, data)
+            for rank, data, _ in heapq.nlargest(count, candidates(), key=lambda pair: pair[0])
+        ]
     return {
         "items": [data for _, data in selected[offset : offset + limit]],
         "next_offset": offset + limit if len(selected) > offset + limit else None,

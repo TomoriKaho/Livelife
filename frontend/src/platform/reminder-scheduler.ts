@@ -32,12 +32,14 @@ export function createReminderScheduler(driver: ReminderDriver, token: () => str
         if (!permission) { await clearOwned(); return 'permission-denied'; }
         const pending = owned(await driver.pending());
         if (!valid()) return 'stale';
-        const expected = new Map(plan.items.filter(item => Date.parse(item.at) > now()).map(item => [item.id, item]));
+        // Keep an existing inexact alarm after its due time until the activity starts.
+        // Only future alarms may be newly scheduled: delivered alarms must not be replayed.
+        const expected = new Map(plan.items.filter(item => Date.parse(item.start_at) > now()).map(item => [item.id, item]));
         const obsolete = pending.filter(item => !expected.has(item.id) || item.extra?.fingerprint !== reminderFingerprint(plan.owner, expected.get(item.id)!));
         if (obsolete.length) await driver.cancel(obsolete.map(item => item.id));
         if (!valid()) return 'stale';
         const unchanged = new Set(pending.filter(item => !obsolete.some(old => old.id === item.id)).map(item => item.id));
-        const additions: ScheduledReminder[] = [...expected.values()].filter(item => !unchanged.has(item.id)).map(item => ({
+        const additions: ScheduledReminder[] = [...expected.values()].filter(item => !unchanged.has(item.id) && Date.parse(item.at) > now()).map(item => ({
           id: item.id, title: item.title, body: item.body, isExactNotification: false, schedule: { at: new Date(item.at) },
           extra: { livelife: 'reminder', owner: plan.owner, activity_id: item.activity_id, fingerprint: reminderFingerprint(plan.owner, item) },
         }));

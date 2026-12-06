@@ -210,6 +210,51 @@ async def test_closed_interest_consent_removes_old_notification_reasons(database
         assert inbox(session, owner)["items"] == []
 
 
+@pytest.mark.anyio
+async def test_explore_interleaves_discovery_with_stable_pagination(database):
+    owner, _ = account(database)
+    matched = [seed(database) for _ in range(5)]
+    other = [seed(database, title="校园新信息", content="校园新信息。") for _ in range(2)]
+    matched_ids, other_ids = {str(row.id) for row in matched}, {str(row.id) for row in other}
+    with database.session_factory() as session:
+        for row in matched:
+            await classify(
+                database.session_factory, session.get(InformationRecord, row.id), Model()
+            )
+        update_preferences(session, owner, PreferencesPatch(interests=["lecture"]))
+        initial = recommend(session, owner)["items"]
+        assert {item["id"] for item in initial[:5]} == matched_ids
+        update_preferences(session, owner, PreferencesPatch(direction="explore"))
+        result = recommend(session, owner)["items"]
+        assert result[0]["id"] in matched_ids and result[1]["id"] in matched_ids
+        assert result[2]["id"] in other_ids and result[5]["id"] in other_ids
+        assert "新发现" in result[2]["reasons"][0]
+        paged = []
+        for offset in range(0, 7, 2):
+            paged += recommend(session, owner, limit=2, offset=offset)["items"]
+        assert [item["id"] for item in result] == [item["id"] for item in paged]
+        update_preferences(session, owner, PreferencesPatch(use_interests=False))
+        assert all(
+            "新发现" not in "；".join(item["reasons"])
+            for item in recommend(session, owner)["items"]
+        )
+
+
+def test_due_plan_preserves_delayed_alarm_but_still_revokes_cancellation(database):
+    owner, _ = account(database)
+    now = datetime.now(UTC)
+    item = seed(database, activity_start_at=now + timedelta(hours=2))
+    with database.session_factory() as session:
+        update_preferences(session, owner, PreferencesPatch(reminders=True))
+        save_favorite(session, owner, item.id)
+        original = sync_notices(session, owner, now=now)["items"]
+        due = datetime.fromisoformat(original[0]["at"]) + timedelta(seconds=30)
+        assert sync_notices(session, owner, now=due)["items"] == original
+        session.get(InformationRecord, item.id).activity_status = "cancelled"
+        session.commit()
+        assert sync_notices(session, owner, now=due)["items"] == []
+
+
 def test_reminder_quiet_hours_precision_changes_and_unfavorite(database):
     owner, _ = account(database)
     now = datetime(2026, 12, 6, 13, tzinfo=UTC)  # Beijing 21:00

@@ -7,7 +7,7 @@ const owner = '00000000-0000-4000-8000-000000000001', activity = '00000000-0000-
 const now = Date.parse('2026-12-06T02:00:00Z');
 const item = { id: 1, activity_id: activity, title: '合成活动', body: '收藏活动即将开始', at: '2026-12-06T03:30:00Z', start_at: '2026-12-06T04:00:00Z', revision: 0 };
 const plan = (items = [item]) => ({ owner, items, as_of: new Date(now).toISOString(), limited: false, remote_push_available: false });
-function fixture(overrides = {}) {
+function fixture(overrides = {}, clock = () => now) {
   const pending = new Map(); let token = 'a', permission = true, schedules = 0, cancellations = [];
   const driver = {
     pending: async () => [...pending.values()], permission: async () => permission,
@@ -15,11 +15,28 @@ function fixture(overrides = {}) {
     schedule: async items => { schedules++; for (const value of items) pending.set(value.id, value); },
     clearDelivered: async () => {}, ...overrides,
   };
-  return { scheduler: createReminderScheduler(driver, () => token, () => now), pending, driver,
+  return { scheduler: createReminderScheduler(driver, () => token, clock), pending, driver,
     setToken: value => { token = value; }, deny: () => { permission = false; },
     get schedules() { return schedules; }, get cancellations() { return cancellations; } };
 }
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
+
+test('foreground sync keeps a delayed inexact alarm, never replays delivery, and expires it at activity start', async () => {
+  let clock = now;
+  const f = fixture({}, () => clock);
+  await f.scheduler.apply(plan(), 'a');
+  clock = Date.parse(item.at) + 30000;
+  await f.scheduler.apply(plan(), 'a');
+  assert.equal(f.pending.size, 1); assert.equal(f.schedules, 1);
+  const delayed = f.pending.get(item.id);
+  f.pending.clear(); // A delivered/removed alarm may no longer have a pending entry.
+  await f.scheduler.apply(plan(), 'a');
+  assert.equal(f.pending.size, 0); assert.equal(f.schedules, 1);
+  f.pending.set(item.id, delayed);
+  clock = Date.parse(item.start_at);
+  await f.scheduler.apply(plan(), 'a');
+  assert.equal(f.pending.size, 0);
+});
 
 test('repeated sync is idempotent; changed activity revision reschedules the same stable alarm ID', async () => {
   const f = fixture();

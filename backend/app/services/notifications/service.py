@@ -126,7 +126,7 @@ def reminder_plan(session, user_id, *, now=None):
             old.active = False
     session.flush()
     future = sorted(
-        (item for item in valid.values() if datetime.fromisoformat(item["at"]) > now),
+        valid.values(),
         key=lambda item: (item["at"], item["id"]),
     )
     return {
