@@ -403,6 +403,8 @@ def test_information_service_has_only_registered_business_adapters():
         "/auth/me",
         "/auth/logout",
         "/auth/password",
+        "/auth/password-reset",
+        "/auth/password-reset/codes",
         "/profile/interests",
         "/profile/me",
         "/locations/activities",

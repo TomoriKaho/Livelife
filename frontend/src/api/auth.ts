@@ -129,6 +129,7 @@ function authError(data: unknown, status: number, path: string): string {
     if (location === 'password') {
       return path.endsWith('/register') ? '密码长度需为 10–128 位。' : '密码不能超过 128 位。';
     }
+    if (location === 'new_password') return '密码长度需为 10–128 位。';
     return '请检查填写内容后重试。';
   }
   return `请求失败（HTTP ${status}），请稍后重试。`;
@@ -176,6 +177,19 @@ export async function logout(): Promise<void> {
 /** 修改密码：当前密码二次确认；成功后服务端撤销其他会话，当前登录保持不变。 */
 export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
   await request('/auth/password', { current_password: currentPassword, new_password: newPassword }, true);
+}
+
+/** 忘记密码：请求重置验证码；响应保持泛化，不区分邮箱是否已注册。 */
+export async function sendPasswordResetCode(email: string): Promise<void> {
+  await request('/auth/password-reset/codes', { email });
+}
+
+/** 忘记密码：验证码校验通过后设置新密码，服务端撤销该账号全部会话。 */
+export async function resetPassword(email: string, code: string, newPassword: string): Promise<void> {
+  const token = readToken(), revision = authState.revision;
+  await request('/auth/password-reset', { email, code, new_password: newPassword });
+  if (token === readToken() && revision === authState.revision
+    && authState.user?.email === email.trim().toLowerCase()) clearSession();
 }
 
 /** 注销账号：密码二次确认后删除账户，本地令牌随即清除。 */

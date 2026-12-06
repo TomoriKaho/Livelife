@@ -22,6 +22,7 @@ class EmailVerificationCode(Base):
     __table_args__ = (
         CheckConstraint("attempts >= 0", name="ck_email_code_attempts"),
         Index("ix_email_code_lookup", "email", "created_at"),
+        Index("ix_email_code_purpose_lookup", "email", "purpose", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
@@ -30,6 +31,7 @@ class EmailVerificationCode(Base):
     salt: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime())
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    purpose: Mapped[str] = mapped_column(String(16), default="register", server_default="register")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     consumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
