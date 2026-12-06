@@ -21,7 +21,7 @@ import OsmAttribution from './map/OsmAttribution.vue';
 import mascot from '../assets/mascot.png';
 import campus from '../assets/maps/campus.json';
 import { isMapAttributionVisible } from './map/map-drawer-layout.mjs';
-import { categories, venues } from './map/demo.js';
+import { activities, categories, venues } from './map/demo.js';
 import { useNearbyActivities } from './map/useNearbyActivities';
 import { isWithinCampusLocationRange, normalizeHeading, orientationHeading, orientationSensorHeading, preserveHeading, toDeviceMapLocation } from './map/device-location.mjs';
 import { currentLocation, locationTrackingState, refreshCurrentLocation, restartLocationTracking } from '../platform/location-tracker';

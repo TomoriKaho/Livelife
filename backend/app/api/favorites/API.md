@@ -1,5 +1,7 @@
 # 账号活动收藏 API
 
+文章使用独立的[账号文章收藏 API](ARTICLES.md)，不进入本模块的时间分类或提醒计划。
+
 文章拆分后每个独立场次使用稳定活动UUID作为收藏目标；同一场混合线上线下不重复创建。Agent明确对应旧场次后沿用ID。移除时保留收藏及最小快照，available=false，不展示当前地点/正文；恢复同ID后展示已校验新事实。无日期的已确认拆分活动也可收藏，归“时间待定”。旧单活动兼容规则见[信息系统](../../services/content/README.md#单篇文章的多活动拆分与自动重处理108)。
 
 所有路径使用账户 `Authorization: Bearer <access_token>`，不接受客户端指定所有者。返回 `Cache-Control: no-store`。缺失、过期或撤销凭证为 401（含 `WWW-Authenticate: Bearer`），未配置数据库为 503，字段校验为 422，错误沿用 FastAPI `detail`。

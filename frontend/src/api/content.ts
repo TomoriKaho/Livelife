@@ -1,14 +1,16 @@
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
 import { getApiBaseUrl } from '../platform/web';
+import { validProcessing, type ContentProcessing } from './content-processing';
 
 export interface ContentArticle {
   id: string; title: string | null; excerpt: string; platform: string;
   source_name: string | null; source_url: string | null;
   published_at: string | null; fetched_at: string;
+  source_id?: string; processing?: ContentProcessing | null;
 }
 export interface ContentPage { items: ContentArticle[]; next_offset: number | null }
-export interface ContentFilters { keyword: string; platform: string; source_name: string }
+export interface ContentFilters { keyword: string; platform: string; source_name: string; tag?: string }
 
 export function safeSourceUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false;
@@ -35,6 +37,7 @@ export async function fetchContent(filters: ContentFilters, offset: number, sign
     && (item.source_name === null || typeof item.source_name === 'string')
     && (item.source_url === null || safeSourceUrl(item.source_url))
     && Number.isFinite(Date.parse(item.fetched_at))
+    && (item.processing == null || validProcessing(item.processing))
     && (item.published_at === null || Number.isFinite(Date.parse(item.published_at))))
     || (data.next_offset !== null && (!Number.isInteger(data.next_offset) || data.next_offset <= offset))) throw new Error('内容响应格式不正确。');
   return data;

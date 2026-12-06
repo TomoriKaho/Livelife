@@ -1,5 +1,13 @@
 # 兴趣广场内容 API
 
+## 文章分类与固定兴趣标签
+
+`GET /content/articles` 新增可选 `tag`，仅接受 `/profile/interests` 的六个固定 ID，不支持自定义标签。与关键词、平台、来源组合生效；先校验分类和原文指纹、匹配标签，再分页。没有有效分类的文章只在未按标签过滤时显示；标签查询采用流式扫描，内存有界，不以最近若干条冒充全量结果，海量资料下仍需进一步索引优化。
+
+每条新增 `source_id` 和 `processing`：state（unprocessed/pending/processing/ready/unmatched/failed/ambiguous/stale）、content_hash（标题与当前正文指纹）、version、job_id、processed_at、summary_quote、tags（tag/label/quote）、error。处理状态不阻止基础阅读；摘要为 Agent 选取的连续原文或完整标题，标签证据逐字对应当前原文，不作为活动事实。失败只公开错误类别，不公开模型请求、诊断或配置。旧结果与当前标题/正文或版本不匹配时不返回旧摘要、标签，也不能命中标签查询。重复处理、更新及有限重试复用[内部处理与分类规则](../../services/content/README.md#文章分类结果与更新)。
+
+公开内容、分类和手动标签筛选不要求登录，也不会修改个人兴趣。个性化候选单独消费 [#8 推荐接口](../recommendations/API.md)，关闭后不使用相应画像。文章收藏使用[独立账号资源](../favorites/ARTICLES.md)，与活动收藏分开。
+
 ## GET /content/calendar
 
 公开只读，无需登录，成功响应禁止缓存。必填 `start`、`end` 为 YYYY-MM-DD，北京时间日期窗口 `[start,end)`，跨度 1–366 天。`undated=false` 默认查日期范围；true 单独查延期未定及无日期活动，不受窗口日期过滤。可选 `platform` 精确筛选；`limit` 默认/最大100、最小1，`offset` 非负。按日期、开始时刻及 UUID 升序，返回 ActivityPage，next_offset 非空时继续读取，客户端按 ID 去重。分页不是数据库快照，并发更新期间可刷新重新查询。
@@ -42,18 +50,18 @@ content仅承载本活动选中事实，不代表完整文章；可包含显式�
 
 公开、只读，无需登录；直接复用已入库的信息，不需要模型、推荐或画像配置。仅允许导入可公开分发的内容，当前信息表没有逐条可见性字段，不应导入私有信息。
 
-可选查询参数：`keyword`（1–500 字符，标题、正文、来源名称和活动地点的不区分大小写字面子串）、`platform`（小写平台标识，最多 64 字符）、`source_name`（1–500 字符，完整来源名称精确匹配）。文本去除首尾空白，空条件应省略。条件取交集；不支持标签和推荐参数，未知参数返回 422。
+可选查询参数：`keyword`（1–500 字符，标题、正文、来源名称和活动地点的不区分大小写字面子串）、`platform`（小写平台标识，最多 64 字符）、`source_name`（1–500 字符，完整来源名称精确匹配），以及上文的固定兴趣 `tag`。前三项文本去除首尾空白，空条件应省略；未选标签时省略 `tag`。条件取交集；推荐参数不在此接口支持范围内，未知参数返回 422。
 
 `limit` 默认 20，范围 1–50；`offset` 默认 0，非负。按采集时间倒序、UUID 倒序排序。`next_offset` 为下一页偏移或 null。相同采集时间仍有确定顺序；分页期间数据更新可能造成重复或遗漏，客户端按 ID 去重并可刷新。这不是数据库快照游标。
 
 200 示例：
 
 ```json
-{"items":[{"id":"d071799c-922e-4b8c-b549-778918d60120","title":null,"excerpt":"公开内容正文摘录","platform":"wechat","source_name":null,"source_url":null,"published_at":null,"fetched_at":"2026-11-18T04:00:00Z"}],"next_offset":null}
+{"items":[{"id":"d071799c-922e-4b8c-b549-778918d60120","source_id":"example-article","title":null,"excerpt":"公开内容正文摘录","platform":"wechat","source_name":null,"source_url":null,"published_at":null,"fetched_at":"2026-11-18T04:00:00Z","processing":{"state":"unprocessed","content_hash":"9753eaa8eabaf8c969c7ed3bd368c8aceac280849a0472277444b57990ed9ec6","version":"campus-interests-v1","job_id":null,"processed_at":null,"summary_quote":null,"tags":[],"error":null}}],"next_offset":null}
 ```
 
 完整类型见 OpenAPI。`id` 为更新保持不变的信息 UUID；`excerpt` 为合并空白后的纯文本正文前 300 字符，截断时追加省略号，不是 AI 摘要。现有采集适配器输出纯文本；摘录层不再解析 HTML 或解码实体，以保留比较表达式、泛型和标签示例等原文。客户端必须按文本显示，不能作为 HTML 注入。空白正文的摘录为空字符串；不返回原始载荷或完整正文。时间为带时区时间。标题、来源名称、链接和发布时间可为 null，不编造缺失值。
 
 客户端分别显示“未提供标题”“来源名称缺失”“暂无正文摘录”“暂无原文链接”和“发布时间未知”。只有 HTTP(S) 原文链接可打开，按纯文本显示所有来源内容，不执行 HTML。响应为 `Cache-Control: no-store`。
 
-参数无效返回 422；数据库未配置返回 503，沿用 `{"detail":"Database is not configured"}`；数据库运行故障为服务端错误，客户端提示重试。空库和无匹配返回 200 空列表，不回退样例。本文接口不提供账号文章收藏、AI 分类或个性化推荐，后续见 #112；无需数据库迁移。
+参数无效返回 422；数据库未配置返回 503，沿用 `{"detail":"Database is not configured"}`；数据库运行故障为服务端错误，客户端提示重试。空库和无匹配返回 200 空列表，不回退样例。列表不调用模型，分类和文章收藏需升级至 `0016_article_feed`，相关资源边界见上文。

@@ -22,7 +22,7 @@ IDENTITIES = {
 }
 
 
-def eligible_rows(session, now):
+def eligible_rows(session, now, *, all_articles=False):
     today = now.astimezone(BJT).date()
     return session.scalars(
         select(InformationRecord)
@@ -30,20 +30,25 @@ def eligible_rows(session, now):
         .where(
             InformationRecord.available.is_(True),
             InformationRecord.platform != "demo",
-            or_(ActivityRecord.id.is_(None), ActivityRecord.available.is_(True)),
-            InformationRecord.activity_status.not_in(("cancelled", "postponed")),
             or_(
-                InformationRecord.activity_end_at > now,
-                (InformationRecord.activity_end_at.is_(None))
-                & (InformationRecord.activity_start_at >= now),
-                (InformationRecord.activity_start_at.is_(None))
-                & (InformationRecord.activity_end_at.is_(None))
-                & (InformationRecord.activity_date >= today),
-                (InformationRecord.activity_end_at.is_(None))
-                & (InformationRecord.activity_end_date >= today),
-                (InformationRecord.activity_start_at.is_(None))
-                & (InformationRecord.activity_end_at.is_(None))
-                & (InformationRecord.activity_date.is_(None)),
+                # Public source articles remain readable/classifiable even if their
+                # legacy activity metadata describes a cancelled or past event.
+                (InformationRecord.record_kind != "activity") if all_articles else False,
+                or_(ActivityRecord.id.is_(None), ActivityRecord.available.is_(True))
+                & InformationRecord.activity_status.not_in(("cancelled", "postponed"))
+                & or_(
+                    InformationRecord.activity_end_at > now,
+                    (InformationRecord.activity_end_at.is_(None))
+                    & (InformationRecord.activity_start_at >= now),
+                    (InformationRecord.activity_start_at.is_(None))
+                    & (InformationRecord.activity_end_at.is_(None))
+                    & (InformationRecord.activity_date >= today),
+                    (InformationRecord.activity_end_at.is_(None))
+                    & (InformationRecord.activity_end_date >= today),
+                    (InformationRecord.activity_start_at.is_(None))
+                    & (InformationRecord.activity_end_at.is_(None))
+                    & (InformationRecord.activity_date.is_(None)),
+                ),
             ),
         )
         .execution_options(yield_per=100)
