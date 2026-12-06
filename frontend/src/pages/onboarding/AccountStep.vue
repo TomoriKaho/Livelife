@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { login as loginAccount, register as registerAccount, resetPassword, sendEmailCode, sendPasswordResetCode } from '../../api/auth';
 import AppIcon from '../../components/AppIcon.vue';
 import BalloonArt from './BalloonArt.vue';
@@ -26,17 +26,26 @@ const codeCooldown = ref(0);
 const needsCode = computed(() => mode.value !== 'login');
 const isReset = computed(() => mode.value === 'reset');
 let cooldownTimer;
-onBeforeUnmount(() => clearInterval(cooldownTimer));
+let generation = 0;
+onBeforeUnmount(() => { generation++; clearInterval(cooldownTimer); });
+watch(mode, () => {
+  generation++; password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
+  showPassword.value = false; showConfirm.value = false;
+  clearInterval(cooldownTimer); codeCooldown.value = 0;
+}, { flush: 'sync' });
 
 async function requestCode() {
-  if (sendingCode.value || codeCooldown.value || !email.value.trim()) return;
+  if (busy.value || sendingCode.value || codeCooldown.value || !email.value.trim()) return;
+  const current = generation;
   sendingCode.value = true; error.value = ''; notice.value = '';
   try {
     if (isReset.value) {
       await sendPasswordResetCode(email.value.trim());
+      if (current !== generation) return;
       notice.value = '如果该邮箱已注册，重置验证码已发送，请查收邮件。';
     } else {
       await sendEmailCode(email.value.trim());
+      if (current !== generation) return;
       notice.value = '如果该邮箱可注册，验证码已发送，请查收邮件。';
     }
     codeCooldown.value = 60;
@@ -45,12 +54,13 @@ async function requestCode() {
       if (codeCooldown.value <= 0) clearInterval(cooldownTimer);
     }, 1000);
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '验证码发送失败，请稍后重试。';
+    if (current === generation) error.value = cause instanceof Error ? cause.message : '验证码发送失败，请稍后重试。';
   } finally { sendingCode.value = false; }
 }
 
 async function submit() {
-  if (busy.value) return;
+  if (busy.value || sendingCode.value) return;
+  const current = generation;
   error.value = ''; notice.value = '';
   if (needsCode.value && password.value !== confirmPassword.value) {
     error.value = '两次输入的密码不一致'; return;
@@ -61,6 +71,7 @@ async function submit() {
       await loginAccount(email.value.trim(), password.value, remember.value);
     } else if (mode.value === 'reset') {
       await resetPassword(email.value.trim(), verificationCode.value.trim(), password.value);
+      if (current !== generation) return;
       password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
       mode.value = 'login';
       notice.value = '密码已重置，请使用新密码登录。';
@@ -68,10 +79,11 @@ async function submit() {
     } else {
       await registerAccount(email.value.trim(), verificationCode.value.trim(), password.value);
     }
+    if (current !== generation) return;
     password.value = ''; confirmPassword.value = ''; verificationCode.value = '';
     emit('login', { registered: mode.value === 'register' });
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
+    if (current === generation) error.value = cause instanceof Error ? cause.message : '操作失败，请稍后重试。';
   } finally { busy.value = false; }
 }
 </script>
@@ -95,7 +107,7 @@ async function submit() {
         :class="mode === item.id ? 'sketch pencil-fill' : ''"
         :data-pencil="mode === item.id ? 'blue' : undefined"
         type="button"
-        :disabled="busy"
+        :disabled="busy || sendingCode"
         role="tab"
         :aria-selected="mode === item.id"
         @click="mode = item.id"
@@ -112,7 +124,7 @@ async function submit() {
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="person" />
         <span class="rule" aria-hidden="true"></span>
-        <input id="account-email" v-model="email" type="email" name="email" autocomplete="email" maxlength="254" placeholder="name@pku.edu.cn 或 name@stu.pku.edu.cn" required>
+        <input :disabled="busy || sendingCode" id="account-email" v-model="email" type="email" name="email" autocomplete="email" maxlength="254" placeholder="name@pku.edu.cn 或 name@stu.pku.edu.cn" required>
       </span>
     </div>
 
@@ -120,7 +132,7 @@ async function submit() {
       <div class="field-head"><label for="account-code">邮箱验证码</label><span class="required">10 分钟有效</span></div>
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="lock" /><span class="rule" aria-hidden="true"></span>
-        <input id="account-code" v-model="verificationCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码" required>
+        <input :disabled="busy || sendingCode" id="account-code" v-model="verificationCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位验证码" required>
         <button class="code-button" type="button" :disabled="busy || sendingCode || codeCooldown > 0 || !email.trim()" @click="requestCode">{{ sendingCode ? '发送中…' : codeCooldown ? `${codeCooldown}s 后重发` : '获取验证码' }}</button>
       </span>
     </div>
@@ -133,7 +145,7 @@ async function submit() {
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="lock" />
         <span class="rule" aria-hidden="true"></span>
-        <input id="account-password" v-model="password" :type="showPassword ? 'text' : 'password'" name="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :minlength="mode !== 'login' ? 10 : undefined" maxlength="128" :placeholder="mode !== 'login' ? '至少 10 位' : '请输入密码'" required>
+        <input :disabled="busy || sendingCode" id="account-password" v-model="password" :type="showPassword ? 'text' : 'password'" name="password" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :minlength="mode !== 'login' ? 10 : undefined" maxlength="128" :placeholder="mode !== 'login' ? '至少 10 位' : '请输入密码'" required>
         <button class="peek" type="button" :aria-pressed="showPassword" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
           <OnboardingIcon :name="showPassword ? 'eye-off' : 'eye'" />
         </button>
@@ -148,7 +160,7 @@ async function submit() {
       <span v-sketch class="control sketch sketch-white">
         <OnboardingIcon name="lock" />
         <span class="rule" aria-hidden="true"></span>
-        <input id="account-confirm" v-model="confirmPassword" :type="showConfirm ? 'text' : 'password'" name="confirm-password" autocomplete="new-password" minlength="10" maxlength="128" placeholder="请再次输入密码" required>
+        <input :disabled="busy || sendingCode" id="account-confirm" v-model="confirmPassword" :type="showConfirm ? 'text' : 'password'" name="confirm-password" autocomplete="new-password" minlength="10" maxlength="128" placeholder="请再次输入密码" required>
         <button class="peek" type="button" :aria-pressed="showConfirm" :aria-label="showConfirm ? '隐藏确认密码' : '显示确认密码'" @click="showConfirm = !showConfirm">
           <OnboardingIcon :name="showConfirm ? 'eye-off' : 'eye'" />
         </button>
@@ -160,14 +172,14 @@ async function submit() {
       记住登录状态
     </label>
 
-    <button v-if="mode === 'login'" class="forgot" type="button" @click="mode = 'reset'; error = ''; notice = ''">忘记密码？</button>
-    <button v-else-if="isReset" class="forgot" type="button" @click="mode = 'login'; error = ''; notice = ''">返回登录</button>
+    <button v-if="mode === 'login'" class="forgot" type="button" :disabled="busy || sendingCode" @click="mode = 'reset'; error = ''; notice = ''">忘记密码？</button>
+    <button v-else-if="isReset" class="forgot" type="button" :disabled="busy || sendingCode" @click="mode = 'login'; error = ''; notice = ''">返回登录</button>
 
 
 
     <p v-if="error" class="form-message error" role="alert">{{ error }}</p>
     <p v-if="notice" class="form-message" role="status">{{ notice }}</p>
-    <button v-sketch class="enter sketch pencil-fill" data-pencil="yellow" type="submit" :disabled="busy">
+    <button v-sketch class="enter sketch pencil-fill" data-pencil="yellow" type="submit" :disabled="busy || sendingCode">
       {{ busy ? '请稍候…' : mode === 'login' ? '登录并进入' : isReset ? '重置密码' : '验证邮箱并注册' }} <AppIcon class="forward" name="chevron" />
     </button>
   </form>

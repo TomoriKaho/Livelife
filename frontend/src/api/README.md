@@ -72,7 +72,7 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 
 改密表单提交期间禁用三个输入和操作按钮，避免重复提交及编辑尚未确认的值。执行 `await (await import('/scripts/profile.browser.mjs')).verifyPasswordForm()` 验证长度、相同密码、两次确认、错误重试、重复提交以及成功/取消/离开账户页后的清空。它使用接口替身；真实后端与新旧密码登录的联调步骤见[个人页验收](../pages/more/README.md#修改密码验收)。
 
-`sendPasswordResetCode()` 与 `resetPassword()` 调用[忘记密码接口](../../../backend/app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，不需要登录：重置验证码响应保持泛化，前端提示“如果该邮箱已注册，重置验证码已发送”，不据响应判断邮箱是否存在；新密码沿用 10–128 位限制，`400` 提示验证码错误或已过期，`422` 提示新密码不合规，`503` 提示邮件服务不可用。重置成功后服务端撤销该账号全部会话，前端清理本地令牌并切回登录表单，要求用新密码重新登录。成功后不保存验证码或密码，提示语与输入随表单一起清空。
+`sendPasswordResetCode()` 与 `resetPassword()` 调用[忘记密码接口](../../../backend/app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，不需要登录：重置验证码响应保持泛化，前端提示“如果该邮箱已注册，重置验证码已发送”，不据响应判断邮箱是否存在；新密码沿用 10–128 位限制，`400` 提示验证码错误或已过期，`422` 提示新密码不合规，`503` 提示邮件服务不可用。重置成功后服务端撤销该账号全部会话，前端仅在原身份仍有效且属于重置邮箱时清理本地令牌（不能清除请求期间新登录的会话），并切回登录表单，要求用新密码重新登录。成功后不保存验证码或密码，提示语与输入随表单一起清空。
 
 登录和注册表单均要求校园邮箱、密码；本地可选测试入口只供接口调试，且没有 Agent 权限，见[账户契约](../../../backend/app/api/accounts/API.md#post-authlogin)。
 
@@ -86,6 +86,8 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 ## 公开活动详情
 
 公开活动详情由 [`activities.ts`](activities.ts) 匿名读取，契约、编号/响应及外链校验在 [`activity-contract.ts`](activity-contract.ts)。404 与网络、503、格式错误分开；页面请求代次、15 秒超时和离页取消见[详情模块](../pages/detail/README.md)，不因读取失败清除已确认收藏或回退样例。详情、日历、地图及收藏通过同一个活动 UUID 跳转。
+
+在独立本地 Vite 登录页（`#/onboarding`）执行 `await (await import('/scripts/password-reset.browser.mjs')).verifyPasswordReset()`，使用虚构凭证和邮件/API 替身验证发送失败重试、冷却、确认密码、错误码重试、重复提交和返回清理。提交及发送期间禁用输入与流程切换，切换登录/注册/重置时清空密码和验证码，离页后的迟到结果不回填。真实后端网页联调需另用独立开发账号记录，不能把此脚本等同于真实 SMTP 或 Android 验收。
 
 ## 活动收藏
 

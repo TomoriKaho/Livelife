@@ -116,7 +116,6 @@ function authError(data: unknown, status: number, path: string): string {
   if (status === 400 && path === '/auth/me') return '密码错误，账号未注销。';
   if (status === 400 && path === '/auth/password') return '当前密码错误，密码未修改。';
   if (status === 422 && path === '/auth/password') return '新密码需为 10–128 位，且不能与当前密码相同。';
-  if (status === 422 && path === '/auth/password-reset') return '新密码需为 10–128 位。';
   if (status === 400) return '验证码错误或已过期，请重新获取。';
   if (status === 401) return '邮箱或密码错误，或登录状态已失效。';
   if (status === 409) return '该邮箱已注册，请直接登录。';
@@ -187,8 +186,10 @@ export async function sendPasswordResetCode(email: string): Promise<void> {
 
 /** 忘记密码：验证码校验通过后设置新密码，服务端撤销该账号全部会话。 */
 export async function resetPassword(email: string, code: string, newPassword: string): Promise<void> {
+  const token = readToken(), revision = authState.revision;
   await request('/auth/password-reset', { email, code, new_password: newPassword });
-  if (authState.user?.email === email.trim().toLowerCase()) clearSession();
+  if (token === readToken() && revision === authState.revision
+    && authState.user?.email === email.trim().toLowerCase()) clearSession();
 }
 
 /** 注销账号：密码二次确认后删除账户，本地令牌随即清除。 */

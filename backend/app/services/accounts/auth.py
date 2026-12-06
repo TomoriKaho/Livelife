@@ -8,7 +8,7 @@ from email.message import EmailMessage
 from os import environ
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -128,9 +128,19 @@ def send_verification_email(email: str, code: str, purpose: str = CODE_PURPOSE_R
             client.send_message(message)
 
 
+def lock_code_requests(session: Session, email: str, purpose: str) -> None:
+    """Serialize even unknown mailboxes, without persisting their account status."""
+    if session.get_bind().dialect.name == "postgresql":
+        key = int.from_bytes(
+            hashlib.sha256(f"{purpose}:{email}".encode()).digest()[:8], "big", signed=True
+        )
+        session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+
 def issue_code(session: Session, email: str, purpose: str = CODE_PURPOSE_REGISTER) -> bool:
     """Issue a code for exactly one purpose; rate limits count per purpose."""
 
+    lock_code_requests(session, email, purpose)
     now = utcnow()
     session.execute(
         delete(EmailVerificationCode).where(
@@ -152,9 +162,20 @@ def issue_code(session: Session, email: str, purpose: str = CODE_PURPOSE_REGISTE
         return False
     code = f"{secrets.randbelow(1_000_000):06d}"
     salt = secrets.token_hex(16)
+    identity = uuid4()
+    if purpose == CODE_PURPOSE_PASSWORD_RESET:
+        session.execute(
+            update(EmailVerificationCode)
+            .where(
+                EmailVerificationCode.email == email,
+                EmailVerificationCode.purpose == purpose,
+                EmailVerificationCode.consumed_at.is_(None),
+            )
+            .values(consumed_at=now)
+        )
     session.add(
         EmailVerificationCode(
-            id=uuid4(),
+            id=identity,
             email=email,
             code_hash=code_digest(code, salt),
             salt=salt,
@@ -168,14 +189,7 @@ def issue_code(session: Session, email: str, purpose: str = CODE_PURPOSE_REGISTE
     try:
         send_verification_email(email, code, purpose)
     except Exception:
-        record = session.scalar(
-            select(EmailVerificationCode)
-            .where(
-                EmailVerificationCode.email == email,
-                EmailVerificationCode.purpose == purpose,
-            )
-            .order_by(EmailVerificationCode.created_at.desc())
-        )
+        record = session.get(EmailVerificationCode, identity)
         if record:
             record.consumed_at = utcnow()
             session.commit()

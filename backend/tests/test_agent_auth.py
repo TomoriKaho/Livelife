@@ -194,30 +194,56 @@ async def test_default_blank_login_and_old_test_login_are_disabled(tmp_path, mon
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("change", ["logout", "expire", "delete"])
+@pytest.mark.parametrize("change", ["logout", "expire", "delete", "password_reset"])
 async def test_stream_revocation_stops_upstream_and_settles_budget(tmp_path, monkeypatch, change):
     app, database = make_api_app(tmp_path, monkeypatch, model=True)
     ended = []
     user_id, account = add_account(database.session_factory)
+    reset_codes = []
+    if change == "password_reset":
+        monkeypatch.setattr(
+            "app.services.accounts.auth.send_verification_email",
+            lambda email, code, purpose: reset_codes.append(code),
+        )
 
     async def completion(*args, **kwargs):
         try:
             yield "first", None
-            with database.session_factory() as db, db.begin():
-                record = db.scalar(
-                    select(UserSession).where(UserSession.token_hash == token_digest(account))
-                )
-                if change == "logout":
-                    record.revoked_at = datetime.now(UTC)
-                elif change == "expire":
-                    record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-                else:
-                    db.delete(db.get(User, user_id))
+            if change == "password_reset":
+                with database.session_factory() as db:
+                    email = db.get(User, user_id).email
+                assert (
+                    await client.post("/auth/password-reset/codes", json={"email": email})
+                ).status_code == 202
+                assert (
+                    await client.post(
+                        "/auth/password-reset",
+                        json={
+                            "email": email,
+                            "code": reset_codes[0],
+                            "new_password": "test-reset-password",
+                        },
+                    )
+                ).status_code == 204
+            else:
+                revoke()
             # The monitor must stop an upstream that stalls without another chunk.
             await asyncio.sleep(3)
             yield "must-not-leak", None
         finally:
             ended.append(True)
+
+    def revoke():
+        with database.session_factory() as db, db.begin():
+            record = db.scalar(
+                select(UserSession).where(UserSession.token_hash == token_digest(account))
+            )
+            if change == "logout":
+                record.revoked_at = datetime.now(UTC)
+            elif change == "expire":
+                record.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            else:
+                db.delete(db.get(User, user_id))
 
     monkeypatch.setattr("app.api.agent.router.stream_completion", completion)
     try:

@@ -93,7 +93,7 @@ async def _request_reset_code(
 
 
 @pytest.mark.anyio
-async def test_reset_codes_are_generic_and_only_sent_to_registered_addresses(
+async def test_reset_codes_have_identical_delivery_for_registered_and_unknown_addresses(
     client: httpx.AsyncClient, database: Database
 ) -> None:
     with patch("app.services.accounts.auth.send_verification_email") as send:
@@ -101,10 +101,23 @@ async def test_reset_codes_are_generic_and_only_sent_to_registered_addresses(
             "/auth/password-reset/codes", json={"email": "nobody@pku.edu.cn"}
         )
     assert unknown.status_code == 202
-    send.assert_not_called()
+    send.assert_called_once()
+    unknown_code = send.call_args.args[1]
     assert "123456" not in unknown.text
+    assert (
+        await client.post(
+            "/auth/password-reset",
+            json={"email": "nobody@pku.edu.cn", "code": unknown_code, "new_password": NEW_PASSWORD},
+        )
+    ).status_code == 400
+    assert (
+        await client.post(
+            "/auth/register",
+            json={"email": "nobody@pku.edu.cn", "code": unknown_code, "password": NEW_PASSWORD},
+        )
+    ).status_code == 400
     with database.session_factory() as session:
-        assert session.scalar(select(EmailVerificationCode)) is None
+        assert session.scalar(select(EmailVerificationCode)).purpose == CODE_PURPOSE_PASSWORD_RESET
 
     assert (
         await client.post("/auth/password-reset/codes", json={"email": "person@example.com"})
@@ -120,7 +133,8 @@ async def test_reset_codes_are_generic_and_only_sent_to_registered_addresses(
     with database.session_factory() as session:
         record = session.scalar(
             select(EmailVerificationCode).where(
-                EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET
+                EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET,
+                EmailVerificationCode.email == EMAIL,
             )
         )
         assert record is not None
@@ -238,6 +252,179 @@ async def test_reset_separates_purposes_limits_attempts_and_validates(
             },
         )
     ).status_code == 422
+
+
+@pytest.mark.anyio
+async def test_mail_failures_cannot_enumerate_accounts(client, database):
+    await _register(client, database)
+    with patch(
+        "app.services.accounts.auth.send_verification_email",
+        side_effect=RuntimeError("Mail unavailable"),
+    ) as send:
+        responses = [
+            await client.post("/auth/password-reset/codes", json={"email": email})
+            for email in [EMAIL, "unknown@pku.edu.cn"]
+        ]
+    assert send.call_count == 2
+    assert responses[0].status_code == responses[1].status_code == 503
+    assert responses[0].json() == responses[1].json()
+    with database.session_factory() as session:
+        assert all(
+            row.consumed_at
+            for row in session.scalars(
+                select(EmailVerificationCode).where(
+                    EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET
+                )
+            )
+        )
+
+
+@pytest.mark.anyio
+async def test_resend_invalidates_previous_reset_code(client, database):
+    await _register(client, database)
+    await _request_reset_code(client, database)
+    with database.session_factory.begin() as session:
+        old = session.scalar(
+            select(EmailVerificationCode).where(
+                EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET
+            )
+        )
+        old.created_at = utcnow() - timedelta(seconds=61)
+    with (
+        patch("app.services.accounts.auth.send_verification_email"),
+        patch("app.services.accounts.auth.secrets.randbelow", return_value=654321),
+    ):
+        assert (
+            await client.post("/auth/password-reset/codes", json={"email": EMAIL})
+        ).status_code == 202
+    assert (
+        await client.post(
+            "/auth/password-reset",
+            json={"email": EMAIL, "code": TEST_CODE, "new_password": NEW_PASSWORD},
+        )
+    ).status_code == 400
+    assert (
+        await client.post(
+            "/auth/password-reset",
+            json={"email": EMAIL, "code": "654321", "new_password": NEW_PASSWORD},
+        )
+    ).status_code == 204
+
+
+@pytest.mark.anyio
+async def test_success_invalidates_legacy_active_reset_codes(client, database):
+    await _register(client, database)
+    await _request_reset_code(client, database)
+    with database.session_factory.begin() as session:
+        salt = "22" * 16
+        session.add(
+            EmailVerificationCode(
+                id=uuid4(),
+                email=EMAIL,
+                purpose=CODE_PURPOSE_PASSWORD_RESET,
+                code_hash=code_digest("654321", salt),
+                salt=salt,
+                created_at=utcnow() - timedelta(seconds=61),
+                expires_at=utcnow() + timedelta(minutes=5),
+                attempts=0,
+            )
+        )
+    assert (
+        await client.post(
+            "/auth/password-reset",
+            json={"email": EMAIL, "code": TEST_CODE, "new_password": NEW_PASSWORD},
+        )
+    ).status_code == 204
+    assert (
+        await client.post(
+            "/auth/password-reset",
+            json={"email": EMAIL, "code": "654321", "new_password": PASSWORD},
+        )
+    ).status_code == 400
+
+
+@pytest.mark.anyio
+async def test_late_mail_failure_only_consumes_its_own_code(client, database):
+    from app.services.accounts.auth import issue_code
+
+    await _register(client, database)
+
+    def fail_after_resend(email, code, purpose):
+        with database.session_factory.begin() as session:
+            record = session.scalar(
+                select(EmailVerificationCode).where(
+                    EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET
+                )
+            )
+            record.created_at = utcnow() - timedelta(seconds=61)
+        with (
+            patch("app.services.accounts.auth.send_verification_email"),
+            database.session_factory() as session,
+        ):
+            issue_code(session, email, purpose)
+        raise RuntimeError("Delayed transport failure")
+
+    with patch("app.services.accounts.auth.send_verification_email", side_effect=fail_after_resend):
+        response = await client.post("/auth/password-reset/codes", json={"email": EMAIL})
+    assert response.status_code == 503
+    with database.session_factory() as session:
+        records = session.scalars(
+            select(EmailVerificationCode)
+            .where(EmailVerificationCode.purpose == CODE_PURPOSE_PASSWORD_RESET)
+            .order_by(EmailVerificationCode.created_at)
+        ).all()
+        assert (
+            len(records) == 2
+            and records[0].consumed_at is not None
+            and records[1].consumed_at is None
+        )
+
+
+@pytest.mark.parametrize("prior", [0, 4])
+def test_postgres_concurrent_code_issuance_respects_limits(tmp_path, request, prior):
+    if not request.config.getoption("--local-postgres"):
+        pytest.skip("Use --local-postgres for issuance serialization")
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.db.local import local_database
+    from app.services.accounts.auth import issue_code
+
+    with local_database(tmp_path / "issue-postgres") as url:
+        engine = create_engine(url)
+        factory = sessionmaker(engine, expire_on_commit=False)
+        try:
+            with factory.begin() as session:
+                for index in range(prior):
+                    session.add(
+                        EmailVerificationCode(
+                            id=uuid4(),
+                            email=EMAIL,
+                            purpose=CODE_PURPOSE_PASSWORD_RESET,
+                            code_hash="unused",
+                            salt="00" * 16,
+                            created_at=utcnow() - timedelta(minutes=index + 2),
+                            expires_at=utcnow() + timedelta(minutes=10),
+                            attempts=0,
+                        )
+                    )
+            gate = Barrier(2)
+
+            def attempt():
+                with factory() as session:
+                    gate.wait(timeout=10)
+                    return issue_code(session, EMAIL, CODE_PURPOSE_PASSWORD_RESET)
+
+            with (
+                patch("app.services.accounts.auth.send_verification_email") as send,
+                ThreadPoolExecutor(max_workers=2) as pool,
+            ):
+                assert sorted(pool.map(lambda _: attempt(), range(2))) == [False, True]
+                assert send.call_count == 1
+            with factory() as session:
+                assert len(session.scalars(select(EmailVerificationCode)).all()) == prior + 1
+        finally:
+            engine.dispose()
 
 
 def test_real_postgres_concurrent_reset_consumes_code_once(

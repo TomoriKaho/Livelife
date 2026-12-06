@@ -46,7 +46,7 @@ uv lock --check
 
 改密专项运行 `uv run pytest tests/test_accounts.py tests/test_password_change.py tests/test_agent_auth.py`，覆盖权限、旧/新密码、失败回滚、业务历史保留和 Agent 流撤销。加 `--local-postgres` 并安装 `local-db` 组可验证同/不同会话并发改密及登录与改密的串行化；默认跳过这三项真实锁测试，不把 SQLite 结果作为 PostgreSQL 并发证据。行为契约见[修改密码 API](app/api/accounts/API.md#post-authpassword修改密码)，浏览器步骤见[个人页](../frontend/src/pages/more/README.md#修改密码验收)。
 
-忘记密码专项运行 `uv run pytest tests/test_password_reset.py`，覆盖泛化响应、投递失败时作废验证码、注册与重置验证码用途隔离、尝试次数上限、全部会话撤销、业务历史保留和请求字段校验；安装 local-db 组并加 `--local-postgres` 可验证同一验证码并发重置最多一次成功。迁移 `0017_email_code_purpose` 为 `email_verification_codes` 增加 `purpose` 列并按用途建立索引，本地开发入口自动升级；已有验证码默认视为注册用途，降级会移除该列与索引。契约见[忘记密码 API](app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，页面步骤见[前端账户认证](../frontend/src/api/README.md#账户认证)。
+忘记密码专项运行 `uv run pytest tests/test_password_reset.py`，覆盖泛化响应、投递失败时作废验证码、注册与重置验证码用途隔离、尝试次数上限、全部会话撤销、业务历史保留和请求字段校验；安装 local-db 组并加 `--local-postgres` 可验证同一验证码并发重置最多一次成功，以及并发申请的冷却和窗口限额。迁移 `0017_email_code_purpose` 为 `email_verification_codes` 增加 `purpose` 列并按用途建立索引，本地开发入口自动升级；已有验证码默认视为注册用途，降级会移除该列与索引。契约见[忘记密码 API](app/api/accounts/API.md#post-authpassword-resetcodes忘记密码验证码)，页面步骤见[前端账户认证](../frontend/src/api/README.md#账户认证)。
 
 进程停止检查捕获运行中的 PostgreSQL 进程对象，在退出数据库上下文后最多等待 10 秒，确认进程退出且 `postmaster.pid` 已清除；避免 `pg_ctl` 返回与操作系统回收进程之间的短暂时差造成偶发失败。超时仍使测试失败，不通过跳过停止检查或自动重试整个测试掩盖进程残留。
 
