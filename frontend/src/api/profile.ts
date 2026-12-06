@@ -88,7 +88,7 @@ export async function fetchInterestCatalog(): Promise<ProfileResult<InterestTag[
 /** 当前用户资料；无本地令牌时直接返回未登录，避免无意义请求。 */
 export async function fetchProfile(): Promise<ProfileResult<Profile>> {
   const token = readAccessToken();
-  if (!token) return { ok: false, error: '尚未登录，当前为界面预览。', status: 401 };
+  if (!token) return { ok: false, error: '尚未登录，请先登录后再试。', status: 401 };
   return request<Profile>('/profile/me', { method: 'GET' }, token);
 }
 
@@ -102,7 +102,7 @@ export interface ProfilePatch {
 
 export async function updateProfile(patch: ProfilePatch): Promise<ProfileResult<Profile>> {
   const token = readAccessToken();
-  if (!token) return { ok: false, error: '尚未登录，当前为界面预览。', status: 401 };
+  if (!token) return { ok: false, error: '尚未登录，请先登录后再试。', status: 401 };
   return request<Profile>(
     '/profile/me',
     {

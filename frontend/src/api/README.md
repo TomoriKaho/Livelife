@@ -41,7 +41,7 @@
 
 [profile.ts](profile.ts) 维护 `/profile/interests`、`/profile/me` 的读取与更新，服务端契约见[个人资料 API](../../../backend/app/api/profile/API.md)。
 
-- 令牌与账户模块共用 `livelife.auth.token`（`[auth.ts](auth.ts)`）：勾选“记住登录”写 `localStorage`，否则写 `sessionStorage`；没有令牌时不发请求，页面按界面预览处理。
+- 令牌与账户模块共用 `livelife.auth.token`（`[auth.ts](auth.ts)`）：勾选“记住登录”写 `localStorage`，否则写 `sessionStorage`；没有令牌时不发请求，页面显示未登录引导，不渲染样例身份。
 - 请求沿用 10 秒超时。当前会话的 `401` 由请求层调用账户模块的 `clearSession()` 清除本地令牌与当前用户，页面回到未登录状态；旧会话响应不影响新账号；`503` 提示数据库未配置，`400`/`422` 提示内容不符合要求，其它状态与网络异常返回可显示原因。
 个人资料新增 `avatar_id`，取值与[后端资料契约](../../../backend/app/api/profile/API.md#内置头像与兼容性)一致。`state/profile-editor.ts` 统一已确认资料与草稿、默认头像、提交锁和读取/会话代次；新客户端提交头像后必须收到对应确认值，否则保留草稿并提示失败。未传头像的旧客户端保持兼容。页面与专项回归见[个人资料头像验收](../pages/more/README.md#个人资料头像与保存验收)。
 

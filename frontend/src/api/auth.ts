@@ -198,3 +198,23 @@ export async function deleteAccount(password: string): Promise<void> {
   await request('/auth/me', { password }, true, 'DELETE');
   if (token === readToken()) clearSession();
 }
+
+/** 允许作为登录后回跳目标的“我的”子面板；其余路径一律不接收。 */
+const allowedReturnPanes = new Set(['favorites', 'profile', 'interests', 'permissions']);
+
+/**
+ * 校验登录/注册后的站内返回目标。
+ * 只接受 `/more` 及白名单内的 `pane` 参数，拒绝外链、协议相对地址、反斜杠和多余的查询字段。
+ */
+export function safeReturnTo(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const candidate = value.trim();
+  if (!candidate.startsWith('/') || candidate.startsWith('//') || /[\\\s]/.test(candidate)) return null;
+  const match = /^([^?#]*)(?:\?([^#]*))?$/.exec(candidate);
+  if (!match || match[1] !== '/more') return null;
+  if (!match[2]) return '/more';
+  const params = new URLSearchParams(match[2]);
+  if ([...params.keys()].some(key => key !== 'pane')) return null;
+  const pane = params.get('pane');
+  return pane && allowedReturnPanes.has(pane) ? `/more?pane=${pane}` : null;
+}
