@@ -73,7 +73,8 @@ API 前缀为 `/agent`。所有端点（包括创建）必须携带账户接口�
 ## 限制与错误
 
 - 默认每用户 5 次/分钟、每用户最多 1 个活跃请求（跨会话、跨登录令牌共用）；默认每来源 IP 30 次/小时；每用户 UTC 日 token 上限默认 100,000。频率和 token 上限可由后端环境变量覆盖。
-- 超频、并发或 token 额度用尽返回 `429` 和 `detail.code`；适用时带 `Retry-After`。
+- 创建会话或发送提问触及固定窗口限制时，返回 HTTP 429 和 `detail.reset_at`（带时区的 UTC 时间）。`user_rate_limited` 对应账号的下一 UTC 整分钟，`token_quota_exceeded` 对应下一 UTC 日 00:00，`ip_rate_limited` 对应来源 IP 的下一 UTC 整点。响应头 `Retry-After` 为到窗口结束的剩余秒数，向上取整。并发占用 `user_request_in_progress` 沿用短暂重试提示，不含固定窗口结束时间。
+- 例如服务端在 `2026-12-31T23:58:58.700Z` 判定本次预留超出当日可用额度，返回 `{"detail":{"code":"token_quota_exceeded","reset_at":"2027-01-01T00:00:00+00:00"}}` 和 `Retry-After: 62`。窗口重置后仍会按本次预留量和其他限制重新判断。旧客户端可继续仅处理错误码。
 - 账户凭证缺失、撤销、过期或账户删除返回 401 和 `WWW-Authenticate: Bearer`；共享测试账号返回 403。兼容 header 端点凭据缺失返回 401 `session_token_required`、错误 token 返回 401 `invalid_session`；路径 ID 端点不存在或不属本人返回 404 `session_not_found`。新会话没有时间过期；仅兼容显式过期的旧记录返回 404 `session_expired`。问题过长返回 413；未配置数据库或会话密钥返回 503。
 - IP 限流使用 Uvicorn 可信代理解析后的连接地址，再保存 HMAC 摘要；应用不直接信任请求中的 `X-Forwarded-For` 字符串。
 - 混合检索在调用编码模型前原子计入一次 IP 请求，超限时不调用编码服务；随后正常准入不重复计数。已尝试编码但后续准入失败时，该次 IP 计数不退还。已完成回答的幂等重放不重复编码，仍受 IP 限流约束。

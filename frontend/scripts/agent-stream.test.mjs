@@ -40,3 +40,12 @@ test('rejects a stream that closes without a terminal event', async () => {
   });
   await assert.rejects(readAgentEvents(new Response(stream), {}), /incomplete_stream/);
 });
+
+test('429 keeps only a timezone-qualified, parseable reset from the server', async () => {
+  const code = 'user_rate_limited', stamp = '2026-12-31T23:59:00+00:00';
+  for (const reset_at of [stamp, undefined, null, 'invalid', '2026-12-31T23:59:00', 60000]) {
+    const response = Response.json({ detail: { code, reset_at } }, { status: 429 });
+    await assert.rejects(readAgentEvents(response, {}), e =>
+      e.message === code && e.resetAt === (reset_at === stamp ? stamp : undefined));
+  }
+});

@@ -15,6 +15,7 @@ from app.db.session import Database
 from app.services.accounts.auth import TEST_USER_ID, authenticated_user
 from app.services.agent.llm import AgentModelError, estimate_input_tokens, stream_completion
 from app.services.agent.schemas import (
+    AgentLimitResponse,
     AgentRatingRequest,
     ConversationResponse,
     CreateSessionResponse,
@@ -68,11 +69,25 @@ def _token(request: Request) -> str:
     return token.strip()
 
 
+_LIMIT_RESPONSES = {
+    429: {
+        "model": AgentLimitResponse,
+        "description": "Request, concurrency or token limit reached",
+        "headers": {
+            "Retry-After": {"description": "Seconds before retry", "schema": {"type": "integer"}}
+        },
+    }
+}
+
+
 def _raise_agent_error(error: AgentError) -> None:
     headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else None
+    detail = {"code": error.code}
+    if error.reset_at is not None:
+        detail["reset_at"] = error.reset_at.isoformat()
     raise HTTPException(
         status_code=error.status_code,
-        detail={"code": error.code},
+        detail=detail,
         headers=headers,
     ) from error
 
@@ -99,7 +114,12 @@ def _public_message(message: dict) -> dict:
     }
 
 
-@router.post("/sessions", response_model=CreateSessionResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/sessions",
+    response_model=CreateSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=_LIMIT_RESPONSES,
+)
 def new_session(request: Request, user: User = Depends(_agent_user)):
     try:
         return create_session(
@@ -159,7 +179,7 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-@router.post("/messages/stream")
+@router.post("/messages/stream", responses=_LIMIT_RESPONSES)
 async def send_message(
     request: Request, payload: SendMessageRequest, user: User = Depends(_agent_user)
 ):
@@ -464,7 +484,7 @@ def pin_conversation(
         _raise_agent_error(error)
 
 
-@router.post("/sessions/{session_id}/messages/stream")
+@router.post("/sessions/{session_id}/messages/stream", responses=_LIMIT_RESPONSES)
 async def conversation_stream(
     session_id: UUID,
     request: Request,

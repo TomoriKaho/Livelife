@@ -161,6 +161,7 @@ async function send(retryTarget = null) {
     citations: [...retryTarget.assistantMessage.citations],
     status: retryTarget.assistantMessage.status,
     errorCode: retryTarget.assistantMessage.errorCode || null,
+    resetAt: retryTarget.assistantMessage.resetAt,
   } : null;
   const assistant = isRetry ? retryTarget.assistantMessage : reactive({
     id: crypto.randomUUID(),
@@ -179,6 +180,7 @@ async function send(retryTarget = null) {
     assistant.citations = [];
     assistant.status = 'pending';
     assistant.errorCode = null;
+    assistant.resetAt = undefined;
     assistant.rating = null;
   } else {
     messages.value.push(assistant);
@@ -236,6 +238,7 @@ async function send(retryTarget = null) {
         assistant.citations = previousSnapshot.citations;
         assistant.status = previousSnapshot.status;
         assistant.errorCode = previousSnapshot.errorCode;
+        assistant.resetAt = previousSnapshot.resetAt;
       } else {
         if (!streamStarted && previousSnapshot) {
           assistant.text = previousSnapshot.text;
@@ -243,10 +246,11 @@ async function send(retryTarget = null) {
         }
         assistant.status = 'failed';
         assistant.errorCode = code;
+        assistant.resetAt = error?.resetAt;
       }
     });
     if (generation === selectionGeneration && !controller.signal.aborted) {
-      notify(failureNoticeText(code));
+      notify(failureNoticeText(code, error?.resetAt));
     }
   } finally {
     if (activeRequestController === controller) activeRequestController = null;
