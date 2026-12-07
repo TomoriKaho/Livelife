@@ -98,8 +98,9 @@ async function request<T>(
   method?: 'GET' | 'POST' | 'DELETE',
 ): Promise<T> {
   const token = authenticated ? readToken() : null;
+  const revision = authState.revision;
   await checkAndroidStatus();
-  if (authenticated && token !== readToken()) throw new Error('登录状态已变更，请重试。');
+  if (authenticated && (token !== readToken() || revision !== authState.revision)) throw new Error('登录状态已变更，请重试。');
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -134,7 +135,7 @@ async function request<T>(
   if (response.status === 204) return undefined as T;
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    if (authenticated && response.status === 401 && token === readToken()) clearSession();
+    if (authenticated && response.status === 401 && token === readToken() && revision === authState.revision) clearSession();
     throw new Error(authError(data, response.status, path));
   }
   return data as T;
@@ -183,24 +184,27 @@ export async function login(email: string, password: string, remember: boolean):
 
 export async function restoreSession(): Promise<AuthUser | null> {
   const token = readToken();
+  const revision = authState.revision;
   if (!token) return null;
   try {
     const user = await request<AuthUser>('/auth/me', undefined, true);
-    if (token !== readToken()) return null;
+    if (token !== readToken() || revision !== authState.revision) return null;
     authState.user = user;
     return user;
   } catch {
-    // request() already clears a confirmed 401. Keep the credential available for a retry.
+    // request() clears only a confirmed 401. Network/configuration/5xx failures
+    // must retain the credential so the page can retry restoring this session.
     return null;
   }
 }
 
 export async function logout(): Promise<void> {
   const token = readToken();
+  const revision = authState.revision;
   try {
     await request('/auth/logout', {}, true);
   } finally {
-    if (token === readToken()) clearSession();
+    if (token === readToken() && revision === authState.revision) clearSession();
   }
 }
 
@@ -225,6 +229,9 @@ export async function resetPassword(email: string, code: string, newPassword: st
 /** 注销账号：密码二次确认后删除账户，本地令牌随即清除。 */
 export async function deleteAccount(password: string): Promise<void> {
   const token = readToken();
+  const revision = authState.revision;
   await request('/auth/me', { password }, true, 'DELETE');
-  if (token === readToken()) clearSession();
+  if (token === readToken() && revision === authState.revision) clearSession();
 }
+
+export { safeReturnTo } from './auth-return';

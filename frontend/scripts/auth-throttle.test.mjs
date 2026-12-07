@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { safeReturnTo } from '../src/api/auth-return.ts';
 
 const code = ts.transpileModule(readFileSync(new URL('../src/api/auth.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -18,6 +19,7 @@ function setup({ localStorage = storage(), config, fetch } = {}) {
       if (name === '../platform/android-config') return { checkAndroidStatus: async () => {}, androidState: { config: null } };
       if (name === '../platform/runtime-config') return { previewState };
       if (name === '../platform/web') return { getApiBaseUrl: () => 'https://synthetic.invalid' };
+      if (name === './auth-return') return { safeReturnTo };
       throw new Error(`Unexpected dependency ${name}`);
     },
   });
