@@ -2,11 +2,8 @@ name: Preview environments
 
 on:
   workflow_run:
-    workflows: [Backend build request, Frontend build request, Backend checks, Frontend checks]
+    workflows: [Backend build request, Frontend build request, Backend checks, Frontend checks, PR preview notice]
     types: [completed]
-  # Metadata-only cleanup. Never checks out/executes the PR head here.
-  pull_request_target:
-    types: [opened, reopened, closed]
   delete:
   schedule:
     - cron: "*/15 * * * *"
@@ -45,7 +42,14 @@ permissions:
 
 jobs:
   control:
-    if: vars.LIVELIFE_BACKEND_ENABLED == 'true' || vars.LIVELIFE_FRONTEND_ENABLED == 'true' || vars.LIVELIFE_ANDROID_ENABLED == 'true'
+    if: >-
+      (vars.LIVELIFE_BACKEND_ENABLED == 'true' || vars.LIVELIFE_FRONTEND_ENABLED == 'true' || vars.LIVELIFE_ANDROID_ENABLED == 'true') &&
+      (github.event.workflow_run.name != 'PR preview notice' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion == 'success'))
+    # Coalesce notices for one source branch. Each reads live PR state.
+    concurrency:
+      group: preview-control-${{ github.event.workflow_run.name == 'PR preview notice' && format('pr-{0}', github.event.workflow_run.head_branch) || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
