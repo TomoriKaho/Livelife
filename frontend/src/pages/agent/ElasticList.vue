@@ -34,8 +34,6 @@ function createScroll() {
     // Report while dragging and during momentum, before the next SSE update.
     probeType: 3,
     click: true,
-    // Preserve native activation for links and disclosure summaries, including keyboard clicks.
-    preventDefaultException: { tagName: /^(INPUT|TEXTAREA|BUTTON|SELECT|AUDIO|A|SUMMARY)$/ },
     disableMouse: false,
     disableTouch: false,
     bounce: { top: true, bottom: true, left: false, right: false },
