@@ -43,7 +43,7 @@
 
 [profile.ts](profile.ts) 维护 `/profile/interests`、`/profile/me` 的读取与更新，服务端契约见[个人资料 API](../../../backend/app/api/profile/API.md)。
 
-- 令牌与账户模块共用 `livelife.auth.token`（`[auth.ts](auth.ts)`）：勾选“记住登录”写 `localStorage`，否则写 `sessionStorage`；没有令牌时不发请求，页面按界面预览处理。
+- 令牌由[账户认证](#账户认证)统一读取：勾选“记住登录”写 `localStorage`，否则写 `sessionStorage`；没有令牌时不发请求，页面按界面预览处理。
 - 请求沿用 10 秒超时。当前会话的 `401` 由请求层调用账户模块的 `clearSession()` 清除本地令牌与当前用户，页面回到未登录状态；旧会话响应不影响新账号；`503` 提示数据库未配置，`400`/`422` 提示内容不符合要求，其它状态与网络异常返回可显示原因。
 个人资料新增 `avatar_id`，取值与[后端资料契约](../../../backend/app/api/profile/API.md#内置头像与兼容性)一致。`state/profile-editor.ts` 统一已确认资料与草稿、默认头像、提交锁和读取/会话代次；新客户端提交头像后必须收到对应确认值，否则保留草稿并提示失败。未传头像的旧客户端保持兼容。页面与专项回归见[个人资料头像验收](../pages/more/README.md#个人资料头像与保存验收)。
 
@@ -71,6 +71,8 @@ Agent 的临时新对话只保存绑定账号与 API 地址的选中提示，空
 ## 账户认证
 
 [`auth.ts`](auth.ts) 调用[账户与认证 API](../../../backend/app/api/accounts/API.md)，实现校园邮箱验证码、注册、登录、会话恢复和退出。记住登录时令牌写入 `localStorage`；普通登录使用 `sessionStorage`，退出时请求服务端撤销并清理两种存储。前端仅持有 Bearer 令牌，不保存密码或邮箱验证码。通过 HTTPS 连接非本机服务；不要将令牌或其他秘密写入日志。
+
+网页预览按配对后端隔离登录状态。连接 staging 的页面共享 staging 会话；带分支摘要的后端按分支数据库共享，同分支更新代码后仍可使用原会话；旧的纯 SHA 后端按实例隔离。首次从旧版预览升级时需要重新登录一次，因为旧存储项没有记载所属后端。恢复会话时，后端确认 401 才清理当前会话，网络或服务临时失败后可再次验证。
 
 注销账号只有在服务端确认成功后才清理本地会话；密码错误、服务故障或网络失败均保留令牌和当前用户，供修改密码或重试。独立 Vite 日历测试页的 Console 可执行 `await (await import('/scripts/profile.browser.mjs')).verifyDeletionSession()`，使用虚构响应验证失败保留和成功清理；它与主动退出登录的本地清理策略不同。
 
