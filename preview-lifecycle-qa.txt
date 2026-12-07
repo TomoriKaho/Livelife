@@ -1,0 +1,1 @@
+Temporary fixture for PR 155. Close after checking lifecycle notifications.
