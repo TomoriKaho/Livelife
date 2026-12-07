@@ -185,7 +185,7 @@ $env:AGENT_LLM_MODEL = '<兼容模型名>'
 uv run --locked --group local-db python -m app.dev --port 18000 --reload
 ```
 
-不要把这些变量写进前端 `.env` 或提交到仓库。自建兼容端点也可填写对应服务地址；用户问题、有限对话上下文和命中的公开信息片段会发送给模型服务。会话、独立消息行及 token 使用统计写入 PostgreSQL；账号对话一直保留到主动删除或注销，登录有效期与历史保留分离，无需额外 Redis。
+不要把这些变量写进前端 `.env` 或提交到仓库。自建兼容端点也可填写对应服务地址；有候选资料时，网关需支持 Chat Completions 的 `tools` 及流式 `tool_calls`。模型先收到问题、有限对话和公开片段，必要时再按选中的编号读取文章正文。会话、独立消息行及 token 使用统计写入 PostgreSQL；账号对话一直保留到主动删除或注销，登录有效期与历史保留分离，无需额外 Redis。
 
 使用 GPT 推理模型时，额外设置 `AGENT_LLM_REASONING_EFFORT=high`，例如 `AGENT_LLM_BASE_URL=https://api.openai.com/v1`、`AGENT_LLM_MODEL=gpt-6.1-sol`。此时请求使用 `reasoning_effort` 和 `max_completion_tokens`，不发送 `temperature`；留空则保留普通兼容模型的 `max_tokens` 与温度参数。可选值为 `none/minimal/low/medium/high/xhigh/max`，具体支持范围以所选模型为准。输出上限包含隐藏推理 token，建议本测试配置使用 `AGENT_LLM_MAX_OUTPUT_TOKENS=4096`、`AGENT_LLM_TIMEOUT_SECONDS=180`。模型返回的 completion 用量包含推理消耗，一并计入用户额度。官方参数见 [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
 

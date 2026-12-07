@@ -9,9 +9,16 @@ from uuid import UUID
 
 from sqlalchemy import Float, case, cast, func, literal, or_, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from app.db.models import InformationRecord, RetrievalChunk, RetrievalState
+from app.db.models import (
+    ActivityRecord,
+    ActivitySource,
+    InformationRecord,
+    RetrievalChunk,
+    RetrievalState,
+    SourceArticle,
+)
 from app.db.vector import Vector
 from app.services.retrieval.chunks import context_header, split_record
 from app.services.retrieval.config import RetrievalSettings, get_retrieval_settings
@@ -34,6 +41,8 @@ class RetrievedInformation:
     content: str
     score: float
     activity_status: str = "scheduled"
+    rank: int = 0
+    view: str = "片段"
 
     def citation(self, rank: int) -> dict:
         body = self.content.strip()
@@ -269,20 +278,78 @@ def search_information(
         key=lambda item: (item[0].id not in pinned_ids, -item[2], -item[3], item[0].id.hex),
     )
     return tuple(
-        RetrievedInformation(
-            id=row.id,
-            title=row.title,
-            source_url=row.source_url,
-            platform=row.platform,
-            source_id=row.source_id,
-            published_at=row.published_at,
-            activity_location=row.activity_location,
-            activity_start_at=row.activity_start_at,
-            activity_end_at=row.activity_end_at,
-            registration_deadline_at=row.registration_deadline_at,
-            content=_evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
+        _source(
+            row,
+            _evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
+            rank=rank,
             score=score,
-            activity_status=row.activity_status,
         )
-        for row, body, score, _ in ordered[:limit]
+        for rank, (row, body, score, _) in enumerate(ordered[:limit], 1)
     )
+
+
+def _source(row, content, *, rank, score, view="片段"):
+    return RetrievedInformation(
+        id=row.id,
+        title=row.title,
+        source_url=row.source_url,
+        platform=row.platform,
+        source_id=row.source_id,
+        published_at=row.published_at,
+        activity_location=row.activity_location,
+        activity_start_at=row.activity_start_at,
+        activity_end_at=row.activity_end_at,
+        registration_deadline_at=row.registration_deadline_at,
+        activity_status=row.activity_status,
+        content=content,
+        score=score,
+        rank=rank,
+        view=view,
+    )
+
+
+def read_fulltext(session, sources, ranks, *, question, now, pinned):
+    """Resolve only offered ranks, using the same turn's public-record constraints."""
+    selected = {s.id: s for s in sources if s.rank in ranks}
+    query = constraints(session, question, now, reference_ids=pinned)
+    parent = aliased(InformationRecord)
+    rows = session.execute(
+        select(InformationRecord, parent.content)
+        .outerjoin(
+            ActivityRecord,
+            (ActivityRecord.id == InformationRecord.id) & ActivityRecord.available.is_(True),
+        )
+        .outerjoin(
+            ActivitySource,
+            (ActivitySource.activity_id == ActivityRecord.id) & ActivitySource.active.is_(True),
+        )
+        .outerjoin(SourceArticle, SourceArticle.id == ActivitySource.article_id)
+        .outerjoin(parent, (parent.id == SourceArticle.information_id) & parent.available.is_(True))
+        .where(
+            InformationRecord.id.in_(selected), InformationRecord.available.is_(True), query.clause
+        )
+        .order_by(SourceArticle.id)
+    )
+    result = {}
+    for row, article_body in rows:
+        original = selected[row.id]
+        if row.record_kind == "activity":
+            if article_body is None or original.rank in result:
+                continue
+            body = (
+                "本场活动资料：\n"
+                + row.content
+                + "\n来源文章全文（注意区分场次）：\n"
+                + article_body
+            )
+        else:
+            body = row.content
+        result[original.rank] = _source(
+            row, body, rank=original.rank, score=original.score, view="全文"
+        )
+    return tuple(result[rank] for rank in ranks if rank in result)
+
+
+def cited_snapshots(answer, candidates):
+    """Preserve original ranks, including sparse historic citation lists."""
+    return [c for n, c in enumerate(candidates, 1) if f"[S{c.get('rank', n)}]" in answer]

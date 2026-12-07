@@ -205,7 +205,7 @@ def test_context_recalls_source_task_after_many_messages_and_never_persists_loca
         {
             "id": str(uuid4()),
             "role": "assistant",
-            "content": "历史生成文本不可作为事实",
+            "content": "历史生成文本不可作为事实 [S1]",
             "status": "completed",
             "created_at": now.isoformat(),
             "citations": [{"information_id": str(info.id), "title": "数据结构课程"}],

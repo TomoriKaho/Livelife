@@ -13,7 +13,12 @@ from app.core.config import get_agent_settings
 from app.db.models.accounts import User
 from app.db.session import Database
 from app.services.accounts.auth import TEST_USER_ID, authenticated_user
-from app.services.agent.llm import AgentModelError, estimate_input_tokens, stream_completion
+from app.services.agent.llm import (
+    AgentModelError,
+    FullTextRequest,
+    estimate_input_tokens,
+    stream_completion,
+)
 from app.services.agent.schemas import (
     AgentRatingRequest,
     ConversationResponse,
@@ -26,6 +31,7 @@ from app.services.agent.schemas import (
 )
 from app.services.agent.service import (
     AgentError,
+    begin_fulltext_round,
     begin_request,
     close_session,
     create_session,
@@ -213,34 +219,72 @@ async def send_message(
         estimated = True
         finalized = False
         yield _sse("message_start", {"message_id": assistant["id"], "request_id": request_id})
-        for citation in assistant["citations"]:
-            yield _sse("citation", citation)
-
+        citations = []
         try:
-            if not state["sources"] and not settings.llm_configured:
+            sources = state["sources"]
+            if not sources and not settings.llm_configured:
                 answer = "我目前没有找到足够的公开资料来回答这个问题。"
                 yield _sse("delta", {"text": answer})
             elif not settings.llm_configured:
                 raise AgentModelError("model_not_configured")
             else:
-                async with aclosing(
-                    stream_completion(settings, history=state["history"], sources=state["sources"])
-                ) as completion:
-                    async for text, usage in completion:
-                        if text:
-                            answer += text
-                            yield _sse("delta", {"text": text})
-                        if usage:
-                            input_tokens = usage["input_tokens"]
-                            output_tokens = usage["output_tokens"]
-                            estimated = False
+                estimated = False
+                for round_number in (1, 2):
+                    options = {} if round_number == 1 else {"allow_fulltext": False}
+                    fulltext = None
+                    usage = None
+                    tail = ""
+                    remaining = {s.rank: s for s in sources}
+                    try:
+                        async with aclosing(
+                            stream_completion(
+                                settings, history=state["history"], sources=sources, **options
+                            )
+                        ) as completion:
+                            async for item, reported_usage in completion:
+                                if reported_usage is not None:
+                                    usage = reported_usage
+                                if isinstance(item, FullTextRequest):
+                                    fulltext = item
+                                elif item:
+                                    answer += item
+                                    # Keep the possible prefix of a split [S1] ... [S8] marker.
+                                    window = tail + item
+                                    tail = window[-3:]
+                                    new_cards = []
+                                    for rank in tuple(remaining):
+                                        if f"[S{rank}]" in window:
+                                            card = remaining.pop(rank).citation(rank)
+                                            new_cards.append(card)
+                                    citations.extend(new_cards)
+                                    yield _sse("delta", {"text": item})
+                                    for card in new_cards:
+                                        yield _sse("citation", card)
+                    finally:
+                        if usage is None:
+                            estimated = True
+                            input_tokens += estimate_input_tokens(
+                                settings, history=state["history"], sources=sources, **options
+                            )
+                            output_tokens += (
+                                len(answer) + (len(str(fulltext.ranks)) if fulltext else 0)
+                            ) // 4
+                        else:
+                            input_tokens += usage["input_tokens"]
+                            output_tokens += usage["output_tokens"]
+                    if fulltext is None:
+                        break
+                    if not still_authenticated():
+                        raise AgentError("authentication_required", 401)
+                    sources = begin_fulltext_round(
+                        factory, settings, state, fulltext.ranks, input_tokens + output_tokens
+                    )
+                    if not sources:
+                        answer = "目前无法读取所需的公开资料来核实这个问题。"
+                        yield _sse("delta", {"text": answer})
+                        break
                 if not answer.strip():
                     raise AgentModelError("model_empty_response")
-                if estimated:
-                    input_tokens = estimate_input_tokens(
-                        settings, history=state["history"], sources=state["sources"]
-                    )
-                    output_tokens = len(answer) // 4
 
             finish_request(
                 factory,
@@ -249,6 +293,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="completed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -264,8 +309,8 @@ async def send_message(
                 },
             )
             yield _sse("done", {"message_id": assistant["id"], "status": "completed"})
-        except AgentModelError as error:
-            code = str(error)
+        except (AgentModelError, AgentError) as error:
+            code = error.code if isinstance(error, AgentError) else str(error)
             finish_request(
                 factory,
                 settings,
@@ -273,6 +318,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="failed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -280,7 +326,7 @@ async def send_message(
                 error_code=code,
             )
             finalized = True
-            yield _sse("error", {"code": code, "retryable": True})
+            yield _sse("error", {"code": code, "retryable": code != "authentication_required"})
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -291,6 +337,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="failed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -309,6 +356,7 @@ async def send_message(
                         user_id=user.id,
                         request_id=request_id,
                         answer=answer,
+                        citations=citations,
                         status="failed" if timed_out else "cancelled",
                         input_tokens=input_tokens,
                         output_tokens=output_tokens,

@@ -14,6 +14,7 @@ from app.db.session import Database
 from app.main import app
 from app.schemas.content_feed import ContentQuery
 from app.schemas.information import InformationInput
+from app.services.agent.retrieval import read_fulltext, search_information
 from app.services.content.activities import activity_detail
 from app.services.content.feed import list_articles
 from app.services.content.provider import InformationProvider
@@ -74,6 +75,25 @@ def process(service, model, source, output):
     model.output = output
     job = service.submit(source)
     return asyncio.run(service.process(job))
+
+
+def test_agent_reads_selected_activity_parent_only_while_public(split):
+    service, model, source = split
+    process(service, model, source, selection())
+    with service.sessions.begin() as db:
+        matches = search_information(db, "星空讲座")
+        activity = next(s for s in matches if s.title == "星空讲座")
+        assert SECOND not in activity.content
+        read_args = {"question": "星空讲座", "now": source.fetched_at, "pinned": ()}
+        (full,) = read_fulltext(db, matches, [activity.rank], **read_args)
+        assert full.id == activity.id and full.rank == activity.rank
+        assert source.content in full.content
+        parent = db.scalar(
+            select(InformationRecord).where(InformationRecord.record_kind == "article")
+        )
+        parent.available = False
+        db.flush()
+        assert read_fulltext(db, matches, [activity.rank], **read_args) == ()
 
 
 def test_auto_publishes_article_and_scoped_activities_once(split):

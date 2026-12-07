@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -508,7 +509,7 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
             assert history[-1]["role"] == "user"
             assert sources[0].title == "百讲活动安排"
             yield "今天有", None
-            yield "公开讲座。", None
+            yield "公开讲座。[S1]", None
             yield None, {"input_tokens": 12, "output_tokens": 5}
 
         monkeypatch.setattr("app.api.agent.router.stream_completion", fake_completion)
@@ -533,7 +534,7 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
             current = await client.get("/agent/sessions/current", headers=headers)
             assistant = current.json()["messages"][-1]
             assert assistant["status"] == "completed"
-            assert assistant["content"] == "今天有公开讲座。"
+            assert assistant["content"] == "今天有公开讲座。[S1]"
             assert assistant["citations"][0]["title"] == "百讲活动安排"
     finally:
         database.close()
@@ -661,12 +662,173 @@ def test_reservation_uses_same_bounded_context_as_model(sessions):
         client_request_id=uuid4(),
         ip="127.0.0.1",
     )
-    assert state["sources"]
+    assert not state["sources"]  # The record envelope cannot fit in ten characters.
     messages = completion_messages(config, history=state["history"], sources=state["sources"])
     assert (
         state["estimate"]
         == sum(len(m["content"]) for m in messages) // 4 + config.max_output_tokens
     )
+
+
+def _model_frames(deltas, finish="stop", *, done=True):
+    choices = [{"delta": delta} for delta in deltas] + [{"delta": {}, "finish_reason": finish}]
+    frames = ["data: " + json.dumps({"choices": [choice]}) for choice in choices]
+    frames.append('data: {"usage":{"prompt_tokens":15,"completion_tokens":5}}')
+    return frames + (["data: [DONE]"] if done else [])
+
+
+def _read_frames(rank=2, *, done=True):
+    parts = [
+        {"name": "read_fulltext", "arguments": '{"ranks":['},
+        {"arguments": f"{rank}]" + "}"},
+    ]
+    return _model_frames(
+        [{"tool_calls": [{"index": 0, "function": part}]} for part in parts],
+        "tool_calls",
+        done=done,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "direct",
+        "read",
+        "greeting",
+        "invalid",
+        "incomplete",
+        "unavailable",
+        "bounded",
+        "quota",
+        "read_again",
+        "partial",
+    ],
+)
+async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, scenario):
+    from app.db.models import AgentMessage, AgentUserUsage
+
+    app, database = make_api_app(tmp_path, monkeypatch, model=True)
+    if scenario == "bounded":
+        monkeypatch.setenv("AGENT_MAX_CONTEXT_CHARS", "2100")
+    if scenario == "quota":
+        # Long original fits the context but exceeds the budget for a second call.
+        monkeypatch.setenv("AGENT_DAILY_TOKEN_QUOTA", "1800")
+    question = "你好呀" if scenario == "greeting" else "百讲入场"
+    ending = "特别说明：本场仅限校内师生。"
+    calls = []
+    try:
+        with database.session_factory() as db, db.begin():
+            make_information(db, title="百讲入场交通", content="百讲入场，东门步行。你好。")
+            make_information(
+                db, title="百讲入场须知", content="18时开始。" + "沿革介绍。" * 1000 + ending
+            )
+
+        def provider(**_kwargs):
+            if not calls:
+                lines = {
+                    "direct": _model_frames([{"content": "东门步行[S"}, {"content": "1]。"}]),
+                    "greeting": _model_frames([{"content": "你好！"}]),
+                    "invalid": _read_frames(8),
+                    "incomplete": _read_frames(done=False),
+                    "partial": _model_frames([{"content": "交通[S1]。"}], done=False),
+                }.get(scenario, _read_frames())
+            else:
+                assert len(calls) == 1
+                lines = (
+                    _read_frames()
+                    if scenario == "read_again"
+                    else _model_frames([{"content": "仅限校内师生[S"}, {"content": "2]。[S2]"}])
+                )
+            fake = _FakeAsyncClient(_FakeStreamResponse(lines))
+            calls.append(fake)
+            if scenario == "unavailable" and len(calls) == 1:
+                with database.session_factory() as db, db.begin():
+                    db.scalar(
+                        select(InformationRecord).where(InformationRecord.title == "百讲入场须知")
+                    ).available = False
+            return fake
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Bearer account-test-token"},
+        ) as client:
+            sid = (await client.post("/agent/sessions")).json()["session_id"]
+            monkeypatch.setattr("app.services.agent.llm.httpx.AsyncClient", provider)
+            route = f"/agent/sessions/{sid}"
+            body = {"content": question, "client_request_id": str(uuid4())}
+            response = await client.post(route + "/messages/stream", json=body)
+            first = calls[0].calls[0][2]["json"]
+            assert ending not in first["messages"][-2]["content"]
+            assert first["tools"][0]["function"]["name"] == "read_fulltext"
+            assert len(calls) == (2 if scenario in {"read", "read_again", "bounded"} else 1)
+            if len(calls) == 2:
+                second = calls[1].calls[0][2]["json"]
+                evidence = second["messages"][-2]["content"]
+                view = "节选" if scenario == "bounded" else "全文"
+                assert f"citation='S2' view='{view}'" in evidence and ending in evidence
+                if scenario == "bounded":
+                    assert len(evidence) <= 2100 and "…" in evidence
+                assert "百讲入场交通" not in evidence and "tools" not in second
+
+            message = (await client.get(route)).json()["messages"][-1]
+            expected = {"direct": [1], "partial": [1], "read": [2], "bounded": [2]}.get(
+                scenario, []
+            )
+            frames = [frame.splitlines() for frame in response.text.strip().split("\n\n")]
+            cards = [json.loads(data[6:]) for name, data in frames if name == "event: citation"]
+            assert [card["rank"] for card in cards] == expected
+            assert message["citations"] == cards
+            assert "read_fulltext" not in message["content"]
+            error = {
+                "invalid": "model_invalid_fulltext_request",
+                "incomplete": "model_incomplete_stream",
+                "quota": "token_quota_exceeded",
+                "read_again": "model_invalid_fulltext_request",
+                "partial": "model_incomplete_stream",
+            }.get(scenario)
+            assert message["error_code"] == error
+            assert message["status"] == ("failed" if error else "completed")
+            with database.session_factory() as db:
+                usage = db.get(AgentUserUsage, ACCOUNT_ID)
+                assert usage.tokens_reserved == 0
+                if not error:
+                    assert usage.tokens_used == 20 * len(calls)
+            if not error:
+                # Older versions stored uncited candidates. Both history endpoints and
+                # a duplicate request must still expose exactly the live cards.
+                with database.session_factory() as db, db.begin():
+                    row = db.get(AgentMessage, UUID(message["id"]))
+                    legacy = {
+                        **(
+                            cards[0]
+                            if cards
+                            else {
+                                "information_id": str(uuid4()),
+                                "source_id": "old",
+                                "platform": "old",
+                                "title": "旧候选",
+                                "source_url": None,
+                                "published_at": None,
+                                "snippet": "",
+                            }
+                        ),
+                        "rank": 8,
+                    }
+                    row.payload = {**row.payload, "citations": [legacy, *cards]}
+                for history_route, headers in [
+                    (route, {}),
+                    ("/agent/sessions/current", {"X-Agent-Session": sid}),
+                ]:
+                    historical = await client.get(history_route, headers=headers)
+                    assert historical.json()["messages"][-1]["citations"] == cards
+                replay = await client.post(route + "/messages/stream", json=body)
+                assert replay.text.count("event: citation") == len(expected)
+                assert "旧候选" not in replay.text
+                assert len(calls) == (2 if scenario in {"read", "bounded"} else 1)
+    finally:
+        database.close()
 
 
 def test_reasoning_configuration_rejects_invalid_value(monkeypatch):
@@ -790,7 +952,7 @@ async def test_http_partial_eof_and_length_truncation_never_mark_completed(tmp_p
             assert eof_msg["status"] == "failed"
             assert eof_msg["error_code"] == "model_incomplete_stream"
             assert eof_msg["content"] == "今晚七点有"
-            assert eof_msg["citations"][0]["title"] == "百讲活动安排"
+            assert eof_msg["citations"] == []
             rate_res = await client.post(
                 f"/agent/sessions/{sid}/messages/{eof_msg['id']}/rating",
                 json={"rating": "like"},

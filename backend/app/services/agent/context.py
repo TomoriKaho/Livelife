@@ -5,7 +5,7 @@ import re
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from app.services.agent.retrieval import _terms
+from app.services.agent.retrieval import _terms, cited_snapshots
 
 TOPIC_SWITCH_MARKERS = ("换个话题", "换一个话题", "另一个问题", "改问")
 
@@ -52,10 +52,7 @@ def _follow_up(question):
 
 
 def _referenced_sources(message):
-    sources = message.get("citations", [])
-    used = {int(rank) for rank in re.findall(r"\[S(\d+)\]", message.get("content", ""))}
-    # When the answer cites specific records, don't pin every candidate it received.
-    return [s for n, s in enumerate(sources, 1) if not used or s.get("rank", n) in used]
+    return cited_snapshots(message.get("content", ""), message.get("citations", []))
 
 
 def conversation_context(messages, question, now, location=None):
@@ -74,7 +71,7 @@ def conversation_context(messages, question, now, location=None):
     anchors = set()
     # Recall the latest source-backed task, even after >8 intervening messages.
     cited = next(
-        (i for i in range(len(messages) - 1, -1, -1) if messages[i].get("citations")), None
+        (i for i in range(len(messages) - 1, -1, -1) if _referenced_sources(messages[i])), None
     )
     if cited is not None:
         anchors.add(cited)
