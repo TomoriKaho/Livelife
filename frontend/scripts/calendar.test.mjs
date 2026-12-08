@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { loadCalendarPages } from '../src/api/calendar-pages.ts';
+import { ActivityReadError } from '../src/api/activity-contract.ts';
 import assert from 'node:assert/strict';
 import { occursOn, timeLabel, gridPlacement } from '../src/pages/calendar/time.ts';
 
@@ -76,4 +78,43 @@ test('single-day and cancelled events keep their markers, while undated and post
   assert.equal(gridPlacement({ ...dateOnly, activity_status: 'cancelled' }, key), 'floating');
   assert.equal(gridPlacement({ ...dateOnly, activity_status: 'postponed' }, key), null);
   assert.equal(gridPlacement({ ...dateOnly, activity_date: null }, key), null);
+});
+
+test('a transient failure on a later calendar page retries that offset and keeps earlier IDs', async () => {
+  const calls = [];
+  const row = (id) => ({ information: { ...dateOnly, id, title: '讲座', platform: 'wechat', source_name: null, activity_location: null, place: null }, attendance: 'unknown' });
+  const first = row('11111111-1111-1111-1111-111111111111'), second = row('22222222-2222-2222-2222-222222222222');
+  const result = await loadCalendarPages(async offset => {
+    calls.push(offset);
+    if (!offset) return { items: [first], next_offset: 1 };
+    if (calls.length === 2) throw new ActivityReadError('service', 'Bad Gateway', 502);
+    return { items: [first, second], next_offset: null };
+  }, new AbortController().signal);
+  assert.deepEqual(calls, [0, 1, 1]);
+  assert.deepEqual(result, [first, second]);
+});
+
+test('exhausted page timeouts end the load; navigating away cancels without retry', async () => {
+  const aborted = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  let attempts = 0;
+  await assert.rejects(loadCalendarPages((_, signal) => {
+    attempts++;
+    return aborted(signal);
+  }, new AbortController().signal, 5), error => error.kind === 'timeout');
+  assert.equal(attempts, 2);
+
+  const parent = new AbortController();
+  attempts = 0;
+  const pending = loadCalendarPages((_, signal) => { attempts++; return aborted(signal); }, parent.signal);
+  parent.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(attempts, 1);
+});
+
+test('an invalid calendar payload or a permanent HTTP error does not retry', async () => {
+  for (const read of [() => ({ items: [{}], next_offset: null }), () => { throw new ActivityReadError('service', 'HTTP 422', 422); }]) {
+    let calls = 0;
+    await assert.rejects(loadCalendarPages(async () => { calls++; return read(); }, new AbortController().signal));
+    assert.equal(calls, 1);
+  }
 });

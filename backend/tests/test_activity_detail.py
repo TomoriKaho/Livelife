@@ -1,11 +1,12 @@
 """Public detail visibility, source metadata and consistent activity identities."""
 
 import asyncio
+from datetime import date
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from test_activity_splitting import process, selection
 from test_activity_splitting import split as split_fixture
 from test_content_processing import setup as processing_setup  # noqa: F401
@@ -62,6 +63,43 @@ def test_anonymous_detail_calendar_and_list_share_identity_and_source(published)
         assert same == detail
 
 
+def test_calendar_summary_projects_the_same_page_in_one_query(published):
+    service, source, _ = published
+    with service.sessions() as session:
+        InformationAggregator(session).ingest(
+            [
+                source.model_copy(
+                    update={"source_id": f"legacy-{n}", "activity_date": date(2026, 11, 20)}
+                )
+                for n in range(3)
+            ]
+        )
+    path = "/content/calendar?start=2026-11-20&end=2026-11-21&limit=2"
+    engine = service.sessions.kw["bind"]
+    for offset in (0, 2):
+        full = request(f"{path}&offset={offset}").json()
+        queries = []
+
+        def record_query(conn, cursor, statement, parameters, context, many):
+            queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", record_query)
+        try:
+            response = request(f"{path}&offset={offset}&summary=true")
+        finally:
+            event.remove(engine, "before_cursor_execute", record_query)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert len(queries) == 1
+        compact = response.json()
+        assert compact["next_offset"] == full["next_offset"]
+        assert len(compact["items"]) == len(full["items"]) == 2
+        for item, detail in zip(compact["items"], full["items"], strict=True):
+            assert set(item) == {"attendance", "information"}
+            assert "content" not in item["information"]
+            assert item["attendance"] == detail["attendance"]
+            assert item["information"] == {k: detail["information"][k] for k in item["information"]}
+
+
 @pytest.mark.parametrize("hidden", ["projection", "canonical", "article", "demo"])
 def test_hidden_and_non_activity_records_do_not_become_public_details(published, hidden):
     service, _, identity = published
@@ -80,6 +118,8 @@ def test_hidden_and_non_activity_records_do_not_become_public_details(published,
             # Article metadata must never turn the source article into a second event.
             article.activity_location = "第二教学楼"
             identity = str(article.id)
+    compact = request("/content/calendar?start=2026-11-20&end=2026-11-21&summary=true").json()
+    assert identity not in {item["information"]["id"] for item in compact["items"]}
     response = request("/content/activities/" + identity)
     assert response.status_code == 404
     assert response.headers["cache-control"] == "no-store"

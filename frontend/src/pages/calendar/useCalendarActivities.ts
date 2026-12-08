@@ -1,11 +1,11 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 
-import { fetchCalendar, activityLocationLabel, type ActivityDetail } from '../../api/activities';
+import { fetchCalendar, activityLocationLabel, type CalendarSummary } from '../../api/activities';
 import { occursOn, clockOf, timeLabel, gridPlacement } from './time';
 const styles = [
   { pencil: 'pink', icon: 'speaker' }, { pencil: 'mint', icon: 'music' }, { pencil: 'lavender', icon: 'people' },
 ];
-export function calendarEvent(detail: ActivityDetail) {
+export function calendarEvent(detail: CalendarSummary) {
   const item = detail.information;
   return { ...item, start: item.activity_start_at ? clockOf(item.activity_start_at) : null,
     end: item.activity_end_at ? clockOf(item.activity_end_at) : null,
@@ -32,14 +32,12 @@ export function useCalendarActivities(start: Ref<string>, end: Ref<string>, unda
     controller?.abort();
     const active = new AbortController(); controller = active;
     events.value = []; error.value = ''; loading.value = true;
-    const timeout = setTimeout(() => active.abort(), 10_000);
     try {
       const result = await fetchCalendar(start.value, end.value, active.signal, undated.value);
       if (current === generation) events.value = result.map(calendarEvent);
     } catch (cause) {
-      if (current === generation) error.value = active.signal.aborted ? '活动读取超时，请重试。' : cause instanceof Error ? cause.message : '活动读取失败。';
+      if (current === generation) error.value = cause instanceof Error ? cause.message : '活动读取失败。';
     } finally {
-      clearTimeout(timeout);
       if (current === generation) loading.value = false;
     }
   }
