@@ -2,7 +2,7 @@ import { loadCalendarPages } from './calendar-pages';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
 import { getApiBaseUrl } from '../platform/web';
-import { ActivityReadError, isActivityId, validDetail, type ActivityDetail } from './activity-contract';
+import { ActivityReadError, isActivityId, isTransientActivityStatus, validDetail, type ActivityDetail } from './activity-contract';
 export { activityLabels, activityDetailRoute, activityLocationLabel, activityMapSummary, safeSource, ActivityReadError } from './activity-contract';
 export type { ActivityInformation, ActivityDetail, CalendarInformation, CalendarSummary } from './activity-contract';
 
@@ -14,6 +14,10 @@ async function request(path: string, signal: AbortSignal) {
   catch (cause) { if (signal.aborted) throw cause; throw new ActivityReadError('network', '无法连接服务器，请检查网络后重试。'); }
   const expected = previewState.enabled ? previewState.config : null;
   const sha = response.headers.get('X-Livelife-Backend-SHA');
+  // A gateway may fail before a backend can attach its version header.
+  if (sha === null && isTransientActivityStatus(response.status)) {
+    throw new ActivityReadError('service', `活动服务暂不可用（HTTP ${response.status}），请稍后重试。`, response.status);
+  }
   if (previewState.enabled && (!expected || !sha || !/^[0-9a-f]{40}$/.test(sha) || (expected.backend_mode !== 'staging' && sha !== expected.backend_sha))) throw new Error('响应后端版本与测试配置不符。');
   if (response.status === 404) throw new ActivityReadError('unavailable', '活动不存在或已下架。');
   if (response.status === 503) throw new ActivityReadError('service', '活动服务暂不可用，请稍后重试。', response.status);

@@ -1,4 +1,4 @@
-import { ActivityReadError, validCalendarSummary, type CalendarSummary } from './activity-contract.ts';
+import { ActivityReadError, isTransientActivityStatus, validCalendarSummary, type CalendarSummary } from './activity-contract.ts';
 
 type ReadPage = (offset: number, signal: AbortSignal) => Promise<unknown>;
 
@@ -16,7 +16,7 @@ async function readPageWithRetry(read: ReadPage, offset: number, signal: AbortSi
       const error = controller.signal.aborted ? new ActivityReadError('timeout', '活动读取超时，请重试。') : cause;
       const transient = error instanceof ActivityReadError && (
         error.kind === 'timeout' || error.kind === 'network' || error.kind === 'response' ||
-        [408, 502, 503, 504].includes(error.status ?? 0)
+        isTransientActivityStatus(error.status)
       );
       if (attempt > 0 || !transient) throw error;
     } finally {

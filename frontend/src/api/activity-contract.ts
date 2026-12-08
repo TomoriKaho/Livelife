@@ -29,6 +29,7 @@ export class ActivityReadError extends Error {
     super(message); this.name = 'ActivityReadError'; this.kind = kind; this.status = status;
   }
 }
+export const isTransientActivityStatus = (status?: number) => [408, 502, 503, 504].includes(status ?? 0);
 export const isActivityId = (value: unknown): value is string => typeof value === 'string'
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 export function activityDetailRoute(item: { id: string }) { return { path: '/detail', query: { id: item.id } }; }
