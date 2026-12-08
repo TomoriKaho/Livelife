@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue';
 
 import { fetchCalendar, activityLocationLabel, type ActivityDetail } from '../../api/activities';
-import { occursOn, clockOf, timeLabel, dayOf, weekPlacement } from './time';
+import { occursOn, clockOf, timeLabel, gridPlacement } from './time';
 const styles = [
   { pencil: 'pink', icon: 'speaker' }, { pencil: 'mint', icon: 'music' }, { pencil: 'lavender', icon: 'people' },
 ];
@@ -21,9 +21,12 @@ export function useCalendarActivities(start: Ref<string>, end: Ref<string>, unda
   const filters = computed(() => [{ id: 'all', label: '全部', pencil: 'yellow', icon: 'people' }, ...publishers.value]);
   const categoryOf = (event: Event) => publishers.value.find(p => p.id === event.platform) || filters.value[0];
   const eventsOn = (key: string, category = 'all') => events.value.filter(e => (undated.value || occursOn(e, key)) && (category === 'all' || e.platform === category));
-  const marksOn = (key: string, category = 'all') => [...new Map(eventsOn(key, category).map(e => [e.platform, categoryOf(e)])).values()];
-  const chipAt = (key: string, hour: number, category = 'all') => eventsOn(key, category).filter(e => weekPlacement(e, key) === 'timed' && e.start && e.activity_start_at && dayOf(e.activity_start_at) === key && hour === Math.floor(Number(e.start.slice(0, 2)) / 2) * 2);
-  const floatingOn = (key: string, category = 'all') => eventsOn(key, category).filter(e => weekPlacement(e, key) === 'floating');
+  const marksOn = (key: string, category = 'all') => {
+    const marked = eventsOn(key, category).filter(event => gridPlacement(event, key) !== null);
+    return [...new Map(marked.map(event => [event.platform, categoryOf(event)])).values()];
+  };
+  const chipAt = (key: string, hour: number, category = 'all') => eventsOn(key, category).filter(e => gridPlacement(e, key) === 'timed' && e.start && hour === Math.floor(Number(e.start.slice(0, 2)) / 2) * 2);
+  const floatingOn = (key: string, category = 'all') => eventsOn(key, category).filter(e => gridPlacement(e, key) === 'floating');
   async function reload() {
     const current = ++generation;
     controller?.abort();

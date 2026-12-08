@@ -11,12 +11,14 @@ export function occursOn(item: Pick<ActivityInformation, 'activity_status' | 'ac
   const at = Date.parse(item.activity_start_at);
   return at < end && (item.activity_end_at ? Date.parse(item.activity_end_at) > start : item.activity_end_date ? item.activity_end_date >= key : at >= start);
 }
-export function weekPlacement(item: Parameters<typeof occursOn>[0], key: string): 'floating' | 'timed' | null {
-  if (!occursOn(item, key)) return null;
-  if (!item.activity_start_at) return 'floating';
-  const first = dayOf(item.activity_start_at);
+export function gridPlacement(item: Parameters<typeof occursOn>[0], key: string): 'floating' | 'timed' | null {
+  if (item.activity_status === 'postponed') return null;
+  const first = item.activity_start_at ? dayOf(item.activity_start_at) : item.activity_date;
+  if (!first) return null;
+  // The clock interval ends exclusively, while an explicit end date is inclusive.
   const last = item.activity_end_at ? dayOf(new Date(Date.parse(item.activity_end_at) - 1).toISOString()) : item.activity_end_date || first;
-  return first !== last ? 'floating' : 'timed';
+  if (key !== first && key !== last) return null;
+  return item.activity_start_at && first === last ? 'timed' : 'floating';
 }
 export function timeLabel(item: ActivityInformation) {
   if (item.activity_status === 'postponed') return '延期，新的活动日期待确认';
