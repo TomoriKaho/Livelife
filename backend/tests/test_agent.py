@@ -367,6 +367,8 @@ async def test_model_stream_parses_text_and_usage(monkeypatch, effort):
             [
                 'data: {"choices":[{"delta":{"content":"你好"}}]}',
                 'data: {"choices":[{"delta":{"content":"，校园"}}]}',
+                'data: {"choices":[],"usage":{"prompt_tokens":-2,"completion_tokens":2}}',
+                'data: {"choices":[],"usage":{"prompt_tokens":true,"completion_tokens":2}}',
                 'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}',
                 "data: [DONE]",
             ]
@@ -534,6 +536,11 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
             assistant = current.json()["messages"][-1]
             assert assistant["status"] == "completed"
             assert assistant["content"] == "今天有公开讲座。"
+            assert assistant["usage"] == {
+                "input_tokens": 12,
+                "output_tokens": 5,
+                "estimated": False,
+            }
             assert assistant["citations"][0]["title"] == "百讲活动安排"
     finally:
         database.close()
@@ -874,6 +881,8 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             with database.session_factory() as db:
                 tokens_after_first = db.get(AgentUserUsage, ACCOUNT_ID).tokens_used
                 assert tokens_after_first == 30
+            quota = (await client.get("/agent/quota")).json()
+            assert (quota["used"], quota["reserved"]) == (30, 0)
 
             replayed = await client.post(
                 f"/agent/sessions/{sid}/messages/stream",
@@ -884,6 +893,8 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             assert "周五下午有古籍修复讲座 [S1]。" in replayed.text
             assert "event: done" in replayed.text
             assert upstream_calls == 1  # Zero extra model calls on replay!
+            assert (await client.get("/agent/quota")).json() == quota
+            assert '"input_tokens":20,"output_tokens":10,"estimated":false' in replayed.text
             with database.session_factory() as db:
                 assert db.get(AgentUserUsage, ACCOUNT_ID).tokens_used == tokens_after_first
 
@@ -907,6 +918,7 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             before_retry = (await client.get(f"/agent/sessions/{sid}")).json()["messages"]
             assert len(before_retry) == 4
             assert before_retry[-1]["status"] == "failed"
+            assert before_retry[-1]["usage"] is None
             failed_user_id = before_retry[-2]["id"]
             failed_assistant_id = before_retry[-1]["id"]
 

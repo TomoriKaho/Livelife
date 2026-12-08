@@ -23,6 +23,20 @@ class CreateSessionResponse(BaseModel):
     expires_at: datetime | None
 
 
+class AgentQuotaResponse(BaseModel):
+    limit: int = Field(ge=0)
+    used: int = Field(ge=0)
+    reserved: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    reset_at: AwareDatetime
+
+
+class MessageUsage(BaseModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    estimated: bool
+
+
 class CitationResponse(BaseModel):
     rank: int
     information_id: UUID
@@ -48,6 +62,7 @@ class MessageResponse(BaseModel):
     error_code: str | None = None
     citations: list[CitationResponse] = Field(default_factory=list)
     rating: str | None = None
+    usage: MessageUsage | None = None
     created_at: datetime
     client_request_id: UUID | None = None
     request_id: UUID | None = None

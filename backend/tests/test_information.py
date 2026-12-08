@@ -389,6 +389,7 @@ def test_information_service_has_only_registered_business_adapters():
         "/content/activities/{identity}",
         "/health/live",
         "/health/ready",
+        "/agent/quota",
         "/agent/sessions",
         "/agent/sessions/current",
         "/agent/sessions/{session_id}",

@@ -207,6 +207,21 @@ def _usage(session: Session, user_id: UUID, now: datetime) -> AgentUserUsage:
     )
 
 
+def get_quota(factory: sessionmaker[Session], settings: AgentSettings, *, user_id: UUID) -> dict:
+    with factory() as session:
+        usage = session.get(AgentUserUsage, user_id)
+        now = datetime.now(UTC)
+        used = usage.tokens_used if usage and usage.usage_day == now.date() else 0
+        reserved = usage.tokens_reserved if usage else 0
+        return {
+            "limit": settings.daily_token_quota,
+            "used": used,
+            "reserved": reserved,
+            "remaining": max(0, settings.daily_token_quota - used - reserved),
+            "reset_at": _window_start(now, timedelta(days=1)) + timedelta(days=1),
+        }
+
+
 def _prepare_embedding(
     factory, settings, retrieval_settings, token, user_id, content, client_request_id, ip, now
 ):
@@ -696,6 +711,9 @@ def _expire_request(db, row, usage, now):
             "completed_at": now.isoformat(),
         }
     if usage.active_request_id == row.active_request_id:
+        if usage.usage_day != now.date():
+            usage.usage_day = now.date()
+            usage.tokens_used = 0
         usage.tokens_used += usage.tokens_reserved
         usage.tokens_reserved = 0
         usage.active_request_id = None

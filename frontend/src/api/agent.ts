@@ -7,6 +7,20 @@ import { readAgentEvents } from './agent-stream.mjs';
 
 const STORAGE_KEY = 'livelife.agent.session.v3';
 
+export interface AgentQuota {
+  limit: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  reset_at: string;
+}
+
+export interface AgentUsage {
+  input_tokens: number;
+  output_tokens: number;
+  estimated: boolean;
+}
+
 export interface AgentCitation {
   rank: number;
   information_id: string;
@@ -28,6 +42,7 @@ export interface AgentMessage {
   content: string;
   status: 'pending' | 'completed' | 'failed' | 'cancelled';
   error_code?: string | null;
+  usage?: AgentUsage | null;
   citations: AgentCitation[];
   created_at: string;
   client_request_id?: string;
@@ -91,6 +106,16 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
   }
   const data = response.status === 204 ? undefined as T : await response.json() as T;
   assertIdentity(captured);
+  return data;
+}
+
+export async function loadAgentQuota(signal: AbortSignal): Promise<AgentQuota> {
+  const data = await request<AgentQuota>('/agent/quota', undefined, { signal, cache: 'no-store' });
+  if (![data?.limit, data?.used, data?.reserved, data?.remaining].every(
+    value => Number.isSafeInteger(value) && value >= 0,
+  ) || typeof data.reset_at !== 'string' || !Number.isFinite(Date.parse(data.reset_at))) {
+    throw new Error('invalid_quota');
+  }
   return data;
 }
 

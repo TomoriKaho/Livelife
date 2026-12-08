@@ -448,6 +448,8 @@ def test_expired_generation_lease_recovers_without_double_billing(sessions):
         usage = db.get(AgentUserUsage, ACCOUNT_ID)
         usage.active_request_expires_at = row.active_request_expires_at
         reserved = usage.tokens_reserved
+        usage.usage_day = (datetime.now(UTC) - timedelta(days=1)).date()
+        usage.tokens_used = 789
     assert (
         get_conversation(sessions, config, sid, user_id=ACCOUNT_ID)["messages"][1]["status"]
         == "failed"
