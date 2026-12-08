@@ -75,8 +75,8 @@ export async function verifyAgentConversation() {
     assert(details.open && card.querySelector('.citation-snippet').textContent === '公开片段'.repeat(100), 'expanded source preserves the full excerpt');
     details.querySelector('summary').click();
     assert(!details.open && card.querySelector('.citation-link').href === 'https://example.test/source', 'source closes and retains its original link');
-    emit(0, 'delta', { text: '第二段[S1]' });
-    await waitFor(() => bubbles()[0]?.textContent === '第一段第二段〔来源 1〕', 'Inline reference did not match its source card');
+    emit(0, 'delta', { text: '第二段[S1]，格式示例 `[S1]`' });
+    await waitFor(() => bubbles()[0]?.textContent === '第一段第二段〔来源 1〕，格式示例 `[S1]`', 'Inline reference did not match its source card');
     results.push('text and citations update incrementally before done');
     complete(0);
     await waitFor(() => document.querySelector('#app .rating-action'), 'Completion did not enable feedback');

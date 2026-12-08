@@ -677,16 +677,15 @@ def _model_frames(deltas, finish="stop", *, done=True):
     return frames + (["data: [DONE]"] if done else [])
 
 
-def _read_frames(rank=2, *, done=True):
+def _read_frames(rank=2, *, done=True, preamble=None):
     parts = [
         {"name": "read_fulltext", "arguments": '{"ranks":['},
         {"arguments": f"{rank}]" + "}"},
     ]
-    return _model_frames(
-        [{"tool_calls": [{"index": 0, "function": part}]} for part in parts],
-        "tool_calls",
-        done=done,
-    )
+    deltas = [{"tool_calls": [{"index": 0, "function": part}]} for part in parts]
+    if preamble:
+        deltas.insert(0, {"content": preamble})
+    return _model_frames(deltas, "tool_calls", done=done)
 
 
 @pytest.mark.anyio
@@ -703,6 +702,14 @@ def _read_frames(rank=2, *, done=True):
         "quota",
         "read_again",
         "partial",
+        "mixed",
+        "preamble",
+        "withdrawn_sibling",
+        "changed_sibling",
+        "example",
+        "unsupported",
+        "wrong_quote",
+        "negated",
     ],
 )
 async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, scenario):
@@ -714,12 +721,12 @@ async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, 
     if scenario == "quota":
         # Long original fits the context but exceeds the budget for a second call.
         monkeypatch.setenv("AGENT_DAILY_TOKEN_QUOTA", "1800")
-    question = "你好呀" if scenario == "greeting" else "百讲入场"
+    question = "你好呀" if scenario in {"greeting", "example", "unsupported"} else "百讲入场"
     ending = "特别说明：本场仅限校内师生。"
     calls = []
     try:
         with database.session_factory() as db, db.begin():
-            make_information(db, title="百讲入场交通", content="百讲入场，东门步行。你好。")
+            make_information(db, title="百讲入场交通", content="百讲入场，东门步行。没有票。你好。")
             make_information(
                 db, title="百讲入场须知", content="18时开始。" + "沿革介绍。" * 1000 + ending
             )
@@ -729,19 +736,40 @@ async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, 
                 lines = {
                     "direct": _model_frames([{"content": "东门步行[S"}, {"content": "1]。"}]),
                     "greeting": _model_frames([{"content": "你好！"}]),
+                    "example": _model_frames([{"content": "引用写作 `[S"}, {"content": "1]`。"}]),
+                    "unsupported": _model_frames([{"content": "今天的天气一定晴朗。[S1]"}]),
+                    "wrong_quote": _model_frames([{"content": "通知写道「明天会下雨」[S1]。"}]),
+                    "negated": _model_frames([{"content": "有票[S1]。"}]),
+                    "preamble": _read_frames(preamble="我先查一下原文。"),
                     "invalid": _read_frames(8),
                     "incomplete": _read_frames(done=False),
-                    "partial": _model_frames([{"content": "交通[S1]。"}], done=False),
+                    "partial": _model_frames([{"content": "东门步行[S1]。"}], done=False),
                 }.get(scenario, _read_frames())
             else:
                 assert len(calls) == 1
                 lines = (
                     _read_frames()
                     if scenario == "read_again"
-                    else _model_frames([{"content": "仅限校内师生[S"}, {"content": "2]。[S2]"}])
+                    else _model_frames([{"content": "本场仅限校内师生[S"}, {"content": "2]。[S2]"}])
+                )
+            if calls and scenario == "mixed":
+                lines = _model_frames(
+                    [
+                        {"content": "可以步行，交通说明写的是「东门步行」[S1]。"},
+                        {"content": "资格为「本场仅限校内师生」[S2]。"},
+                    ]
                 )
             fake = _FakeAsyncClient(_FakeStreamResponse(lines))
             calls.append(fake)
+            if scenario in {"changed_sibling", "withdrawn_sibling"} and len(calls) == 1:
+                with database.session_factory() as db, db.begin():
+                    sibling = db.scalar(
+                        select(InformationRecord).where(InformationRecord.title == "百讲入场交通")
+                    )
+                    if scenario == "changed_sibling":
+                        sibling.content = "改从西门入场。"
+                    else:
+                        sibling.available = False
             if scenario == "unavailable" and len(calls) == 1:
                 with database.session_factory() as db, db.begin():
                     db.scalar(
@@ -762,7 +790,21 @@ async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, 
             first = calls[0].calls[0][2]["json"]
             assert ending not in first["messages"][-2]["content"]
             assert first["tools"][0]["function"]["name"] == "read_fulltext"
-            assert len(calls) == (2 if scenario in {"read", "read_again", "bounded"} else 1)
+            count = (
+                2
+                if scenario
+                in {
+                    "read",
+                    "read_again",
+                    "bounded",
+                    "mixed",
+                    "preamble",
+                    "changed_sibling",
+                    "withdrawn_sibling",
+                }
+                else 1
+            )
+            assert len(calls) == count
             if len(calls) == 2:
                 second = calls[1].calls[0][2]["json"]
                 evidence = second["messages"][-2]["content"]
@@ -770,16 +812,36 @@ async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, 
                 assert f"citation='S2' view='{view}'" in evidence and ending in evidence
                 if scenario == "bounded":
                     assert len(evidence) <= 2100 and "…" in evidence
-                assert "百讲入场交通" not in evidence and "tools" not in second
+                assert "tools" not in second
+                if scenario in {"changed_sibling", "withdrawn_sibling"}:
+                    assert "百讲入场交通" not in evidence and "东门步行" not in evidence
+                else:
+                    assert "citation='S1' view='片段'" in evidence and "东门步行" in evidence
 
             message = (await client.get(route)).json()["messages"][-1]
-            expected = {"direct": [1], "partial": [1], "read": [2], "bounded": [2]}.get(
-                scenario, []
-            )
+            expected = {
+                "direct": [1],
+                "partial": [1],
+                "read": [2],
+                "bounded": [2],
+                "preamble": [2],
+                "mixed": [1, 2],
+                "withdrawn_sibling": [2],
+                "changed_sibling": [2],
+            }.get(scenario, [])
             frames = [frame.splitlines() for frame in response.text.strip().split("\n\n")]
             cards = [json.loads(data[6:]) for name, data in frames if name == "event: citation"]
             assert [card["rank"] for card in cards] == expected
             assert message["citations"] == cards
+            assert message["content"] == "".join(
+                json.loads(data[6:])["text"] for name, data in frames if name == "event: delta"
+            )
+            if scenario == "preamble":
+                assert message["content"].startswith("我先查一下原文。\n\n本场仅限校内师生")
+            if scenario == "example":
+                assert "`[S1]`" in message["content"]
+            if scenario in {"unsupported", "wrong_quote", "negated"}:
+                assert "[S1]" not in message["content"]
             assert "read_fulltext" not in message["content"]
             error = {
                 "invalid": "model_invalid_fulltext_request",
@@ -826,7 +888,7 @@ async def test_evidence_rounds_stream_history_and_replay(tmp_path, monkeypatch, 
                 replay = await client.post(route + "/messages/stream", json=body)
                 assert replay.text.count("event: citation") == len(expected)
                 assert "旧候选" not in replay.text
-                assert len(calls) == (2 if scenario in {"read", "bounded"} else 1)
+                assert len(calls) == count
     finally:
         database.close()
 

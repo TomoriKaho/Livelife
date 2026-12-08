@@ -69,8 +69,15 @@ let noticeTimer, previousFocus, inerted = [], activeRequestController = null;
 function notify(text) { clearTimeout(noticeTimer); notice.value = text; noticeTimer = setTimeout(() => { notice.value = ''; }, 2400); }
 function displayMessageText(message) {
   if (message.role !== 'agent' || !message.citations.length) return message.text;
-  return message.text.replace(/\[S(\d+)\]/g, (marker, rank) =>
-    message.citations.some(citation => String(citation.rank) === rank) ? `〔来源 ${rank}〕` : marker);
+  let delimiter = '';
+  return message.text.replace(/`+|~{3,}|\[S(\d+)\]/g, (token, rank) => {
+    if (!rank) {
+      if (!delimiter) delimiter = token;
+      else if (delimiter === token) delimiter = '';
+      return token;
+    }
+    return !delimiter && message.citations.some(citation => String(citation.rank) === rank) ? `〔来源 ${rank}〕` : token;
+  });
 }
 const segments = text => text.split(/(\*\*[^*]+\*\*)/g).map(value => ({ text: value.startsWith('**') ? value.slice(2, -2) : value, bold: value.startsWith('**') }));
 function updateConversationFollowing(atBottom) { followingConversation = atBottom; }

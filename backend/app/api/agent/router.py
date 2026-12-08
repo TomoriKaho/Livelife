@@ -13,6 +13,7 @@ from app.core.config import get_agent_settings
 from app.db.models.accounts import User
 from app.db.session import Database
 from app.services.accounts.auth import TEST_USER_ID, authenticated_user
+from app.services.agent.citations import CitationStream
 from app.services.agent.llm import (
     AgentModelError,
     FullTextRequest,
@@ -220,6 +221,7 @@ async def send_message(
         finalized = False
         yield _sse("message_start", {"message_id": assistant["id"], "request_id": request_id})
         citations = []
+        cited_ranks = set()
         try:
             sources = state["sources"]
             if not sources and not settings.llm_configured:
@@ -233,8 +235,8 @@ async def send_message(
                     options = {} if round_number == 1 else {"allow_fulltext": False}
                     fulltext = None
                     usage = None
-                    tail = ""
-                    remaining = {s.rank: s for s in sources}
+                    evidence = CitationStream(sources, prefix=answer)
+                    round_chars = 0
                     try:
                         async with aclosing(
                             stream_completion(
@@ -247,19 +249,23 @@ async def send_message(
                                 if isinstance(item, FullTextRequest):
                                     fulltext = item
                                 elif item:
-                                    answer += item
-                                    # Keep the possible prefix of a split [S1] ... [S8] marker.
-                                    window = tail + item
-                                    tail = window[-3:]
+                                    round_chars += len(item)
+                                    delta, used = evidence.feed(item)
+                                    answer += delta
                                     new_cards = []
-                                    for rank in tuple(remaining):
-                                        if f"[S{rank}]" in window:
-                                            card = remaining.pop(rank).citation(rank)
-                                            new_cards.append(card)
+                                    for source in used:
+                                        if source.rank not in cited_ranks:
+                                            cited_ranks.add(source.rank)
+                                            new_cards.append(source.citation(source.rank))
                                     citations.extend(new_cards)
-                                    yield _sse("delta", {"text": item})
+                                    if delta:
+                                        yield _sse("delta", {"text": delta})
                                     for card in new_cards:
                                         yield _sse("citation", card)
+                            trailing, _ = evidence.feed("", final=True)
+                            if trailing:
+                                answer += trailing
+                                yield _sse("delta", {"text": trailing})
                     finally:
                         if usage is None:
                             estimated = True
@@ -267,7 +273,7 @@ async def send_message(
                                 settings, history=state["history"], sources=sources, **options
                             )
                             output_tokens += (
-                                len(answer) + (len(str(fulltext.ranks)) if fulltext else 0)
+                                round_chars + (len(str(fulltext.ranks)) if fulltext else 0)
                             ) // 4
                         else:
                             input_tokens += usage["input_tokens"]
@@ -279,9 +285,13 @@ async def send_message(
                     sources = begin_fulltext_round(
                         factory, settings, state, fulltext.ranks, input_tokens + output_tokens
                     )
+                    if answer:
+                        answer += "\n\n"
+                        yield _sse("delta", {"text": "\n\n"})
                     if not sources:
-                        answer = "目前无法读取所需的公开资料来核实这个问题。"
-                        yield _sse("delta", {"text": answer})
+                        notice = "目前无法读取所需的公开资料来核实这个问题。"
+                        answer += notice
+                        yield _sse("delta", {"text": notice})
                         break
                 if not answer.strip():
                     raise AgentModelError("model_empty_response")

@@ -479,6 +479,7 @@ def begin_fulltext_round(factory, settings, state, ranks, first_tokens):
             question=state["user_message"]["content"],
             now=state["received_at"],
             pinned=state["pinned"],
+            retain_snippets=True,
         )
         sources = fit_sources(settings, state["history"], sources)
         if not sources:

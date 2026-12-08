@@ -521,7 +521,7 @@ def test_deep_match_keeps_introductory_facts_without_duplicate_sources(database,
 
     def deep_match(session, *args):
         row = session.get(InformationRecord, identity)
-        return [(row, split_record(row, settings)[-1].body, 0.1)]
+        return [(row, split_record(row, settings)[-1].body, 0.1, 1)]
 
     monkeypatch.setattr("app.services.agent.retrieval._vector_candidates", deep_match)
     with database() as session:
