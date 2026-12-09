@@ -23,8 +23,12 @@ IDENTITIES = {
 
 
 def eligible_rows(session, now, *, all_articles=False):
+    return session.scalars(eligible_statement(now, all_articles=all_articles))
+
+
+def eligible_statement(now, *, all_articles=False):
     today = now.astimezone(BJT).date()
-    return session.scalars(
+    return (
         select(InformationRecord)
         .outerjoin(ActivityRecord, ActivityRecord.id == InformationRecord.id)
         .where(
