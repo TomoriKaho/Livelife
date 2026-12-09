@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import { deck, facades, models } from './model';
+import { computed } from 'vue';
+import { createFloorModel, type AtlasBuilding } from './model';
 
-const props = defineProps<{ expanded: boolean; level: number; roomId: string }>();
+const props = defineProps<{ building: AtlasBuilding; expanded: boolean; level: number; roomId: string }>();
+const plate = computed(() => createFloorModel(props.building));
+const step = computed(() => Math.min(32, 180 / Math.max(1, plate.value.models.length)));
 const emit = defineEmits<{ choose: [level: number]; expand: [] }>();
 function lift(level: number) {
-  return (level - 1) * (props.expanded ? 32 : 11) + (props.expanded && level > props.level ? 12 : 0);
+  return (level - 1) * (props.expanded ? step.value : Math.min(step.value, 11)) + (props.expanded && level > props.level ? 12 : 0);
 }
 </script>
 
 <template>
-  <svg viewBox="0 0 348 302" class="diorama" aria-label="第二教学楼像素剖层示意，可用楼层按钮选择同一楼板">
+  <svg viewBox="0 0 348 302" class="diorama" :aria-label="building.name + '像素楼层示意，可用楼层按钮选择同一楼板'">
     <defs>
       <pattern id="atlas-grass" patternUnits="userSpaceOnUse" width="12" height="10">
         <path fill="#9db86c" d="M0 0h12v10H0z"/><path fill="#b1c883" d="M2 2h3v1H2zM8 7h2v1H8z"/>
@@ -40,36 +43,31 @@ function lift(level: number) {
       <path fill="#f0dba8" stroke="#c2ac78" d="m48 242 85-39 152 31-30 16-5-2 23-13-140-28-78 37 88 18-7 4z"/>
       <use href="#atlas-tree" x="34" y="218"/><use href="#atlas-tree" x="52" y="216"/><use href="#atlas-tree" x="284" y="211"/>
       <use href="#atlas-daisy" x="49" y="246"/><use href="#atlas-daisy" x="59" y="249"/><use href="#atlas-daisy" x="242" y="274"/>
-      <polygon :points="deck" fill="#657650" transform="translate(4 13)"/>
-      <g v-for="model in models" :key="model.floor.id" class="atlas-slice"
+      <path :d="plate.deck" fill-rule="evenodd" fill="#657650" transform="translate(4 13)"/>
+      <g v-for="model in plate.models" :key="model.floor.id" class="atlas-slice"
         :style="{ transform: 'translateY(-' + lift(model.floor.level) + 'px)' }"
         :data-floor="model.floor.level" @click="emit('choose', model.floor.level)">
-        <polygon :points="deck" fill="url(#atlas-wood)" stroke="#684d36"/>
+        <path :d="plate.deck" fill-rule="evenodd" fill="url(#atlas-wood)" stroke="#684d36"/>
         <polygon v-for="room in model.rooms" :key="room.id" :points="room.shape"
           :fill="room.id === roomId ? '#00826c' : model.floor.level === level ? '#f3cd7d' : '#f0dcac'"
           :stroke="room.id === roomId ? '#114f3a' : '#9b7950'" stroke-width=".8"/>
-        <g v-for="(face, index) in facades" :key="index">
+        <g v-for="(face, index) in plate.facades" :key="index">
           <polygon :points="face.wall" :fill="face.light ? '#dab785' : '#c19868'" stroke="#725b40" stroke-width=".7"/>
           <g v-for="(window, index) in face.windows" :key="index">
             <polygon :points="window.frame" fill="#5e5947"/><polygon :points="window.glass" fill="#99c4bb"/>
           </g>
           <polygon :points="face.sill" :fill="expanded && model.floor.level === level ? '#2b8068' : '#9a744e'"/>
         </g>
-        <polygon v-if="expanded && model.floor.level === level" :points="deck" fill="none" stroke="#156a55" stroke-width="2"/>
+        <path v-if="expanded && model.floor.level === level" :d="plate.deck" fill="none" stroke="#156a55" stroke-width="2"/>
       </g>
-      <g class="atlas-slice" :style="{transform: 'translateY(-' + (expanded ? lift(models.length + 1) : lift(models.length) + 4) + 'px)'}" @click="emit('expand')">
-        <polygon :points="deck" transform="translate(0 4)" fill="#774530" stroke="#604833"/>
-        <polygon :points="deck" fill="url(#atlas-roof)" stroke="#784930" stroke-width="2"/>
-        <path d="M93 254l55-29 126 26-9 5-102-20-45 23z" fill="#783c31" opacity=".38"/>
-        <path d="m93 253 55-29 126 26" stroke="#864c37" stroke-width="3" fill="none"/>
-        <path d="m93 251 55-29 126 26" stroke="#f3ad69" stroke-width="2" fill="none"/>
-        <path d="m188 231 4-3 10 2-4 3z" fill="#b4d1c2" stroke="#744c38"/>
-        <path d="m204 234 4-3 10 2-4 3z" fill="#b4d1c2" stroke="#744c38"/>
+      <g class="atlas-slice" :style="{transform: 'translateY(-' + (expanded ? lift(plate.models.length + 1) : lift(plate.models.length) + 4) + 'px)'}" @click="emit('expand')">
+        <path :d="plate.deck" fill-rule="evenodd" transform="translate(0 4)" fill="#774530" stroke="#604833"/>
+        <path :d="plate.deck" fill-rule="evenodd" fill="url(#atlas-roof)" stroke="#784930" stroke-width="2"/>
       </g>
       <use href="#atlas-tree" x="195" y="250"/><use href="#atlas-tree" x="210" y="256"/>
       <use href="#atlas-daisy" x="171" y="271"/><use href="#atlas-daisy" x="180" y="274"/>
     </g>
-    <g v-if="expanded" v-for="model in models" :key="model.floor.id" class="atlas-slice atlas-badge"
+    <g v-if="expanded" v-for="model in plate.models" :key="model.floor.id" class="atlas-slice atlas-badge"
       :style="{transform: 'translateY(-' + lift(model.floor.level) + 'px)'}"
       @click="emit('choose', model.floor.level)" aria-hidden="true">
       <rect x="273" y="233" width="60" height="25" fill="transparent"/>

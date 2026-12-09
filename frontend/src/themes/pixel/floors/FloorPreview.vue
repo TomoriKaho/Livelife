@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import Diorama from './Diorama.vue';
-import { floors, polygon, sources } from './model';
+import campus from '../../../assets/maps/campus.json';
+import { buildingIndoor, indoorSources } from '../../../pages/map/indoor';
+import { polygon } from './model';
 import './atlas.css';
 
 const expanded = ref(true);
+const building = campus.buildings.find(item => item.id === '240825557')!;
+const interior = buildingIndoor(building);
+const floors = interior.floors, sources = indoorSources(interior);
 const activeFloor = ref(floors.find(floor => floor.level === 3) ?? floors[0]);
 const roomId = ref('');
 const activeRoom = computed(() => activeFloor.value.rooms.find(room => room.id === roomId.value));
@@ -37,7 +42,7 @@ function selectRoom(id: string) {
     <div class="atlas-layout">
       <section class="atlas-plate" aria-label="建筑分层模型">
         <div class="atlas-legend"><span class="atlas-seal">建筑手记</span><span>{{ expanded ? '分层展开图' : '整栋外观图' }}</span></div>
-        <Diorama :level="activeFloor.level" :expanded="expanded" :room-id="roomId" @choose="choose" @expand="expanded = !expanded"/>
+        <Diorama :building="building" :level="activeFloor.level" :expanded="expanded" :room-id="roomId" @choose="choose" @expand="expanded = !expanded"/>
         <div class="atlas-controls">
           <div role="group" aria-label="建筑展示方式" class="atlas-switch">
             <button :aria-pressed="!expanded" @click="expanded = false">整栋</button>

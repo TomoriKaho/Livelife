@@ -15,9 +15,10 @@ import { pencilMaterial, pencilEdge } from './pencil-material.mjs';
 import { storeysInput, applyStoreysData, transitionModel, animateModel } from './storeys.mjs';
 import { createStoreysWorker } from './storeys-worker';
 
-const props = defineProps({ selected: String, floor: Number, room: String, activities: Array, startingView: Object, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
+const props = defineProps({ loadPresentation: Function, selected: String, floor: Number, room: String, activities: Array, startingView: Object, nearbyBuildings: { type: Array, default: () => [] }, focusPoint: Array, deviceLocation: Object, focusInset: { type: Number, default: 0 } });
 const emit = defineEmits(['select', 'floor', 'room', 'ready']);
 const host = ref(null), failed = ref(false), loading = ref(true), labels = ref([]);
+const presentationFailed = ref(false);
 const modelIdentity = ref(''), modelProgress = ref('0');
 const panTarget = ref(initialView.target.filter((_, i) => i !== 1).join(','));
 let renderer, scene, camera, controls, observer, frame, buildings = [], focusedModel, floorMeshes = [], tween, pointerStart, disposed = false, locationMarker, locationRing, headingCone, contextBuildings, vegetation, centeredOnDevice = false, translucentLocationBuildings = [];
@@ -29,6 +30,26 @@ function invalidate() {
   if (!disposed && !loading.value && !frame) frame = requestAnimationFrame(tick);
 }
 const meshes = new Map(), selectable = [], raycaster = new THREE.Raycaster();
+const surfaces = [], waters = [];
+let presentation, sceneLayers, presentationVersion = 0;
+async function updatePresentation() {
+  const version = ++presentationVersion;
+  presentation?.dispose();
+  presentation = null;
+  presentationFailed.value = false;
+  highlight();
+  if (!sceneLayers || !props.loadPresentation) return;
+  try {
+    const { createPresentation } = await props.loadPresentation();
+    if (disposed || version !== presentationVersion) return;
+    presentation = createPresentation(sceneLayers);
+    highlight();
+  } catch (error) {
+    if (disposed || version !== presentationVersion) return;
+    presentationFailed.value = true;
+    console.warn('地图外观加载失败', error);
+  }
+}
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 // 水平圆锥位于蓝点朝向一侧，底部向尖端拱起以指示航向。
 const locationBlue = 0x4387bb, locationMarkerRadius = 4.5, headingConeRadius = 2.5, headingConeLength = 1.8, headingConeSurfaceGap = 1.3;
@@ -36,9 +57,10 @@ const locationRoofOpacity = .16, locationFacadeOpacity = .04;
 const initialTarget = new THREE.Vector3(...initialView.target);
 const initialCamera = initialTarget.clone().add(new THREE.Vector3(...initialView.offset));
 function shape(points) { return footprintShape(points); }
-function surface(points, color, y) {
+function surface(points, color, y, kind) {
   const g = new THREE.ShapeGeometry(shape(points)); g.rotateX(-Math.PI / 2);
   const m = new THREE.Mesh(g, pencilMaterial({ color, side: THREE.DoubleSide, scale: .3 })); m.position.y = y; m.receiveShadow = true; scene.add(m);
+  surfaces.push({ mesh: m, kind });
 }
 function fly(position, target) {
   tween = { start: performance.now(), from: camera.position.clone(), to: position, targetFrom: controls.target.clone(), targetTo: target, duration: reducedMotion ? 0 : 1050 };
@@ -68,7 +90,9 @@ function cacheInterior(model, building) {
       pencilEdge(mesh, { opacity: .65 }); interior.add(mesh);
       return mesh;
     });
-    items.push({ buildingId: building.id, level, slab, rooms, floor: f, x: maxX + 8, z: cz, events: [] });
+    presentation?.decorateInterior(interior);
+    const label = buildingIndoor(building).floors.find(entry => entry.level === f)?.label || `${f}F`;
+    items.push({ buildingId: building.id, level, slab, rooms, floor: f, label, x: maxX + 8, z: cz, events: [] });
   }
   const roof = model.userData.parts.find(p => p.userData.role === 'roof');
   if (roof) roof.userData.lift = levels.length * gap;
@@ -77,7 +101,7 @@ function cacheInterior(model, building) {
   model.userData.focusRadius = Math.hypot(width, model.userData.focusHeight, length) / 2;
 }
 function expand() {
-  if (!scene || loading.value) return;
+  if (!scene || loading.value || failed.value) return;
   const now = performance.now();
   // 从当前坐标反向收拢；不移除原模型，也不新建屋顶或楼体。
   for (const model of focusedModels) if (model.userData.storeys) transitionModel(model, 0, now, reducedMotion ? 0 : 1050);
@@ -106,33 +130,40 @@ function expand() {
   const groupPoints = group.flatMap(member => member.points);
   const xs = groupPoints.map(point => point[0]), zs = groupPoints.map(point => point[1]);
   const width = Math.max(...xs) - Math.min(...xs), length = Math.max(...zs) - Math.min(...zs);
+  const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
+  if (!floorMeshes.length) {
+    const height = focusedModel.userData.profile.height;
+    const target = new THREE.Vector3(cx, height / 2, cz);
+    const radius = Math.hypot(width, height, length) / 2;
+    fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(radius / Math.sin(fitAngle))), target);
+    return;
+  }
   const gap = Math.max(16, Math.max(width, length, 45) * .42);
   // The connected wings share a display separation, not measured storey heights.
   for (const model of focusedModels) {
-    const levels = model.userData.storeys || [];
+    const levels = model.userData.storeys;
+    if (!levels?.length) continue;
     for (const level of levels) level.userData.lift = (level.userData.floor - 1) * gap;
     const roof = model.userData.parts.find(part => part.userData.role === 'roof');
     if (roof) roof.userData.lift = levels.length * gap;
-  }
-  if (!floorMeshes.length) {
-    const target = new THREE.Vector3(cx, focusedModel.userData.profile.height / 2, cz);
-    const xs = building.points.map(point => point[0]), zs = building.points.map(point => point[1]);
-    const radius = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), focusedModel.userData.profile.height) / 2;
-    const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
-    fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(radius / Math.sin(fitAngle))), target); return;
+    transitionModel(model, 1, now, reducedMotion ? 0 : 1050);
   }
   updateActivities(); highlight();
-  for (const model of focusedModels) transitionModel(model, 1, now, reducedMotion ? 0 : 1050);
   const height = Math.max(...focusedModels.map(model => model.userData.profile.height + (model.userData.storeys?.length || 0) * gap + (model.userData.profile.roofRise || 6)));
   const target = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, height * .48, (Math.min(...zs) + Math.max(...zs)) / 2);
-  const fitAngle = Math.min(camera.fov * Math.PI / 360, Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect));
   const distance = Math.hypot(width, height, length) / 2 / Math.sin(fitAngle);
-  fly(target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(distance)), target);
+  const position = presentation?.floorView?.(groupPoints, height, target, camera)
+    || target.clone().add(new THREE.Vector3(.7, .55, 1.2).normalize().multiplyScalar(distance));
+  fly(position, target);
 }
 function highlight() {
   invalidate();
   const selectedRoom = floorMeshes.find(item => item.buildingId === props.selected && item.floor === props.floor)?.rooms.find(mesh => mesh.userData.room === props.room);
   for (const item of floorMeshes) {
+    if (presentation?.highlightFloor) {
+      presentation.highlightFloor(item, item.buildingId === props.selected && item.floor === props.floor, selectedRoom);
+      continue;
+    }
     const selectedFloor = item.buildingId === props.selected && item.floor === props.floor && !selectedRoom;
     item.slab.material.color.set(selectedFloor ? '#a9cfe5' : '#f4ecd8');
     item.slab.children[0].material.color.set(selectedFloor ? '#425d70' : '#383d39');
@@ -197,7 +228,7 @@ function tick(now) {
   needsRender = false;
   renderer.render(scene, camera);
   // DOM 标签跟随 3D 相机投影，键盘也能点击；不依赖纹理字体或外网资源。
-  labels.value = props.selected ? floorMeshes.filter(item => item.buildingId === props.selected).map(f => ({ id: String(f.floor), floor: f.floor, title: `${f.floor}F${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
+  labels.value = props.selected ? floorMeshes.filter(item => item.buildingId === props.selected).map(f => ({ id: String(f.floor), floor: f.floor, title: `${presentation ? f.label : f.floor + 'F'}${f.events.length ? ` · ${f.events.length} 条活动` : ''}`, count: f.events.length, ...coordinate(new THREE.Vector3(f.x, f.level.position.y + 2, f.z)) })) : [...new Set([...props.activities.map(a => a.building), ...props.nearbyBuildings.map(b => b.id)])].map(id => ({ id, label: buildings.find(b => b.id === id)?.name })).filter(v => v.label).map(v => {
     const b = buildings.find(b => b.id === v.id), c = center(b.points);
     return { id: v.id, title: v.label, count: props.activities.filter(a => a.building === v.id).length, ...coordinate(new THREE.Vector3(c[0], profileFor(b).height + 7, c[1])) };
   });
@@ -290,12 +321,12 @@ function updateDeviceLocation() {
 function locate(point = props.deviceLocation?.point) {
   if (!scene || !point) return;
   const target = new THREE.Vector3(point[0], initialTarget.y, point[1]);
-  fly(target.clone().add(new THREE.Vector3(...initialView.offset)), target);
+  fly(target.clone().add(new THREE.Vector3(...(presentation?.offset || initialView.offset))), target);
 }
 function focusPlace() {
   if (!scene || loading.value || !props.focusPoint) return;
   const target = new THREE.Vector3(props.focusPoint[0], initialTarget.y, props.focusPoint[1]);
-  fly(target.clone().add(new THREE.Vector3(...initialView.offset)), target);
+  fly(target.clone().add(new THREE.Vector3(...(presentation?.offset || initialView.offset))), target);
 }
 defineExpose({ zoom, locate, getView: () => camera && controls ? { position: camera.position.toArray(), target: controls.target.toArray() } : null });
 function resizeViewport() {
@@ -315,6 +346,7 @@ watch(() => props.deviceLocation, (location, previous) => {
   if (!loading.value && location && pointChanged && !centeredOnDevice) { centeredOnDevice = true; locate(); }
 });
 watch(() => props.focusInset, resizeViewport);
+watch(() => props.loadPresentation, updatePresentation);
 watch(() => props.floor, highlight);
 watch(() => props.room, highlight);
 watch(() => props.activities, updateActivities);
@@ -343,13 +375,14 @@ onMounted(async () => {
     const sun = new THREE.DirectionalLight(0xffffff, .65); sun.position.set(-450, 800, 450); sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -1250, right: 1250, top: 1250, bottom: -1250, near: 10, far: 2400 }); sun.shadow.bias = -.0002; sun.shadow.normalBias = .5; scene.add(sun);
     // 校界只用于交互范围；连续地面跨过校界，远处以同色雾自然淡出。
-    surface([[-4000, -4000], [4000, -4000], [4000, 4000], [-4000, 4000]], mapPalette.ground, 0);
+    surface([[-4000, -4000], [4000, -4000], [4000, 4000], [-4000, 4000]], mapPalette.ground, 0, 'ground');
     for (const g of [...campus.green, ...campus.context.green]) {
-      surface(g.points, g.kind === 'pitch' ? mapPalette.pitch : mapPalette.green, .07);
+      surface(g.points, g.kind === 'pitch' ? mapPalette.pitch : mapPalette.green, .07, g.kind === 'pitch' ? 'pitch' : 'meadow');
       await yieldToPage(); if (disposed) return;
     }
     for (const w of [...campus.water, ...campus.context.water]) {
-      scene.add(createWater(w)); await yieldToPage(); if (disposed) return;
+      const water = createWater(w); scene.add(water); waters.push({ group: water, footprint: w });
+      await yieldToPage(); if (disposed) return;
     }
     const roadVertices = [];
     for (const road of campus.context.roads) {
@@ -397,6 +430,10 @@ onMounted(async () => {
     observer = new ResizeObserver(resizeViewport); observer.observe(host.value);
     renderer.domElement.addEventListener('pointerdown', e => { pointerStart = { x: e.clientX, y: e.clientY, time: performance.now() }; });
     renderer.domElement.addEventListener('pointerup', hit);
+    sceneLayers = { scene, renderer, campus, meshes, contextBuildings, vegetation, surfaces, waters, roadMesh };
+    await updatePresentation();
+    if (disposed) return;
+    if (presentation) camera.position.copy(initialTarget).add(new THREE.Vector3(...presentation.offset));
     await renderer.compileAsync(scene, camera);
     if (disposed) return;
     loading.value = false;
@@ -414,16 +451,17 @@ onMounted(async () => {
     if (!disposed) { console.error('校园 3D 地图初始化失败', error); failed.value = true; loading.value = false; }
   }
 });
-onBeforeUnmount(() => { disposed = true; restoreLocationBuilding(); storeysWorker?.dispose(); cancelAnimationFrame(frame); observer?.disconnect(); controls?.dispose(); if (scene) disposeGroup(scene); renderer?.dispose(); });
+onBeforeUnmount(() => { disposed = true; presentation?.dispose(); restoreLocationBuilding(); storeysWorker?.dispose(); cancelAnimationFrame(frame); observer?.disconnect(); controls?.dispose(); if (scene) disposeGroup(scene); renderer?.dispose(); });
 </script>
 
 <template>
   <div ref="host" class="campus-scene" :data-building="selected || 'overview'" :data-floor="floor" :data-room="room || ''" :data-pan-target="panTarget" :data-model-id="modelIdentity" :data-model-progress="modelProgress">
     <div v-if="loading" class="scene-message" role="status">正在展开燕园…</div>
-    <div v-if="failed" class="scene-message" role="alert">此设备暂不能绘制 3D 地图。<br>仍可用下方建筑列表查看楼层活动。</div>
+    <p v-if="presentationFailed && !failed" class="presentation-notice" role="status">地图外观未能加载，已显示基础三维地图。</p>
+    <div v-if="failed" class="scene-message" role="alert">3D 地图未能加载。<br>可切换到 2D 地图继续浏览。</div>
     <template v-if="!failed">
       <div v-for="label in labels" v-show="label.visible && (selected || label.count || nearbyBuildings.some(b => b.id === label.id))" :key="label.id" class="label-anchor" :style="{ left: `${label.x}px`, top: `${label.y}px` }">
-        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor, room]" class="scene-label sketch" :class="{ 'floor-label': selected, current: selected && (label.room ? room === label.room : !room && label.floor === floor) }" :data-pencil="label.room ? (room === label.room ? 'mint' : undefined) : selected ? (!room && label.floor === floor ? 'blue' : undefined) : 'yellow'" :title="label.description || label.title" :aria-label="label.room ? `取消选择${label.term || '教室'} ${label.description || label.title}` : selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? (label.room ? room === label.room : !room && label.floor === floor) : undefined" @click="chooseLabel(label)">
+        <button v-sketch v-memo="[label.id, label.title, label.count, selected, floor, room]" class="scene-label sketch" :data-active-floor="selected && !label.room && label.floor === floor ? true : undefined" :class="{ 'floor-label': selected, current: selected && (label.room ? room === label.room : !room && label.floor === floor) }" :data-pencil="label.room ? (room === label.room ? 'mint' : undefined) : selected ? (!room && label.floor === floor ? 'blue' : undefined) : 'yellow'" :title="label.description || label.title" :aria-label="label.room ? `取消选择${label.term || '教室'} ${label.description || label.title}` : selected ? `查看 ${label.floor} 楼` : `展开${label.title}`" :aria-pressed="selected ? (label.room ? room === label.room : !room && label.floor === floor) : undefined" @click="chooseLabel(label)">
           <span>{{ label.title }}</span><small v-if="label.count && !selected">{{ label.count }}</small>
         </button>
       </div>
@@ -435,6 +473,7 @@ onBeforeUnmount(() => { disposed = true; restoreLocationBuilding(); storeysWorke
 .campus-scene { position: absolute; inset: 0; overflow: hidden; }
 .campus-scene :deep(canvas) { display: block; width: 100%; height: 100%; touch-action: none; }
 .scene-message { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; font-size: 13px; line-height: 1.8; }
+.presentation-notice { position: absolute; top: 54px; left: 16px; padding: 4px 8px; background: #fff5db; font-size: 12px; }
 .label-anchor { position: absolute; z-index: 2; transform: translate(-50%, -100%); }
 .scene-label { display: flex; align-items: center; gap: 4px; padding: 5px 8px; min-height: 32px; background: transparent; font-size: 11px; white-space: nowrap; }
 .scene-label::after { content: ''; position: absolute; left: calc(50% - 3px); bottom: -4px; width: 4px; height: 4px; background: #ffdf32; border-right: 1px solid #53616b; border-bottom: 1px solid #53616b; transform: rotate(45deg); }

@@ -1,3 +1,5 @@
+@import './cards.css';
+
 :root[data-sketch-theme='pixel'] {
   --paper: #fff4d5; --shell-paper: #fff2ce; --ink: #422f24; --muted: #6e5b45;
   --yellow: #f8c777; --blue: #9acbd8; --mint: #b7d59c; --pink: #efb6a0; --lavender: #d1c3dc;
@@ -16,7 +18,7 @@
   --sketch-asset-fill-lavender: linear-gradient(var(--lavender),#e7dbe5);
   font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
-[data-sketch-theme='pixel'] .phone-shell {
+:root[data-sketch-theme='pixel'] :is(.phone-shell, .activity-drawer) {
   background: radial-gradient(#b48d4a24 .7px,transparent 1px) 0 0/5px 5px, var(--shell-paper);
 }
 [data-sketch-theme='pixel'] .sketch-decoration::before {
@@ -37,9 +39,10 @@
 [data-sketch-theme='pixel'] :is(.brand-word,h1,h2,.nav-item[aria-current='page']) { font-weight: 750; }
 [data-sketch-theme='pixel'] :is(.app-brand .balloon,.agent-mascot) { content: url('./art/lili.svg?inline'); image-rendering: pixelated; }
 [data-sketch-theme='pixel'] :is(.activity-drawer,.search-results) {
-  background: #fff0ce; border: 2px solid #825b39; border-radius: 6px;
+  border: 2px solid #825b39; border-radius: 6px;
   box-shadow: inset 0 0 0 2px #efd399;
 }
+[data-sketch-theme='pixel'] .search-results { background: #fff0ce; }
 [data-sketch-theme='pixel'] .activity-drawer .drawer-edge { visibility: hidden; }
 [data-sketch-theme='pixel'] .activity-drawer :is(.block-title > h2, .recommendations > h2, .live-building > h3, .intro-heading),
 [data-sketch-theme='pixel'] :is(.calendar-page, .interests-page) #page-title {
@@ -86,4 +89,14 @@
 [data-sketch-theme='pixel'] :is(.feed-status,.empty,.profile-status) { color: #63503b; }
 [data-sketch-theme='pixel'] :is(.page-main,.history-drawer) [role='alert']:not(.static-sketch) {
   border-inline-start: 3px solid #ab633f; padding-inline-start: 8px;
+}
+[data-sketch-theme='pixel'] .campus-scene canvas { image-rendering: pixelated; }
+[data-sketch-theme='pixel'] .map-floor-action {
+  position: absolute; left: 14px; bottom: calc(var(--drawer-occlusion) + 12px);
+  padding: 6px 14px; min-height: 44px; border: 0; background: transparent;
+  color: var(--ink); font-weight: 700;
+}
+[data-sketch-theme='pixel'] .floor-label:is(.current, [data-active-floor]) { color: #254e3e; font-weight: 700; }
+[data-sketch-theme='pixel'] .floor-label[data-active-floor] > .sketch-decoration::before {
+  background: #bfdeb6; box-shadow: inset 0 -3px #8aac81;
 }
