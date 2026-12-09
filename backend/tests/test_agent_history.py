@@ -239,6 +239,7 @@ def test_context_recalls_source_task_after_many_messages_and_never_persists_loca
         client_request_id=uuid4(),
         ip="local",
         location=location,
+        browsing_campus="北京大学燕园校区",
     )
     assert info.id in [s.id for s in state["sources"]]
     payload = completion_messages(config, history=state["history"], sources=state["sources"])
@@ -246,15 +247,26 @@ def test_context_recalls_source_task_after_many_messages_and_never_persists_loca
     assert "主讲老师" in payload[-2]["content"]
     assert payload[-2]["content"].startswith("<public_records>")
     assert "<current_context>" in payload[-1]["content"]
-    assert "received_at" in payload[-1]["content"]
+    runtime = json.loads(payload[-1]["content"].split("<current_context>")[1].split("</")[0])
+    assert "received_at" in runtime
+    assert runtime["browsing_campus"] == "北京大学燕园校区"
+    assert runtime["location"] == location
     assert sum(len(m["content"]) for m in [*payload[1:-2], payload[-1]]) <= (
         config.max_context_chars // 2
     )
     saved = get_history(sessions, config, str(created["session_id"]), user_id=ACCOUNT_ID)
     assert "latitude" not in json.dumps(saved["messages"])
+    assert "browsing_campus" not in json.dumps(saved["messages"])
     stale = {**location, "timestamp": (now - timedelta(minutes=3)).timestamp() * 1000}
-    context, _, _ = conversation_context([], "你好", now, stale)
-    assert "latitude" not in context[-1]["content"]
+    for point in (stale, None):
+        context, query, _ = conversation_context(
+            [], "你好", now, point, browsing_campus="北京大学燕园校区"
+        )
+        assert "北京大学燕园校区" in context[-1]["content"]
+        assert "location" not in context[-1]["content"]
+        assert query == "你好"
+    context, _, _ = conversation_context([], "你好", now)
+    assert "browsing_campus" not in context[-1]["content"]
     finish_request(
         sessions,
         config,
@@ -303,6 +315,7 @@ async def test_account_only_multidevice_api_and_isolation(tmp_path, monkeypatch)
                 f"/agent/sessions/{sid}/messages/stream",
                 json={
                     "content": "literal%_!",
+                    "browsing_campus": "北京大学燕园校区",
                     "client_request_id": mid,
                     "location": {
                         "latitude": 39.99,

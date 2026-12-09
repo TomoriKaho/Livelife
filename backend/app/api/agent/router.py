@@ -182,6 +182,7 @@ async def send_message(
             content=payload.content,
             client_request_id=payload.client_request_id,
             ip=_client_ip(request),
+            browsing_campus=payload.browsing_campus,
             location=payload.location.model_dump() if payload.location else None,
         )
     except AgentError as error:

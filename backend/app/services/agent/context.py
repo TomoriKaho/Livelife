@@ -55,7 +55,7 @@ def _referenced_sources(message):
     return cited_snapshots(message.get("content", ""), message.get("citations", []))
 
 
-def conversation_context(messages, question, now, location=None):
+def conversation_context(messages, question, now, location=None, *, browsing_campus=None):
     # A follow-up to a new topic must not revive the previous topic's source anchor.
     topic_start = next(
         (
@@ -109,6 +109,8 @@ def conversation_context(messages, question, now, location=None):
         "time_zone": "Asia/Shanghai",
         "local_time": now.astimezone(ZoneInfo("Asia/Shanghai")).isoformat(),
     }
+    if browsing_campus:
+        runtime["browsing_campus"] = browsing_campus
     if location and -10000 <= now.timestamp() * 1000 - location["timestamp"] <= 120000:
         runtime["location"] = location
     # Ephemeral: neither the coordinate snapshot nor this wrapper is persisted.

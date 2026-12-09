@@ -9,6 +9,7 @@ export const pageMeta = {
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { browsingCampus } from '../data/campus';
 import { registerBackHandler } from '../platform/android-navigation';
 import { locationEnabled, locationTrackingState, setLocationEnabled, restartLocationTracking } from '../platform/location-tracker';
 import { createProfileEditor, avatarOptions } from '../state/profile-editor';
@@ -295,7 +296,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <div class="switch-row"><span><strong>使用定位发现附近活动</strong><small>开启后用于附近查询及智能助手；仍需系统授权</small></span><PreferenceSwitch :model-value="locationEnabled" label="使用定位发现附近活动" @update:model-value="setLocationEnabled" /></div>
         <p class="small-note" role="status">{{ locationStatus }}</p>
         <button v-if="locationEnabled && !['locating', 'located'].includes(locationTrackingState)" type="button" @click="restartLocationTracking">重试定位</button>
-        <p class="small-note">当前校区：北京大学燕园校区</p>
+        <p class="small-note">当前校区：{{ browsingCampus.name }}</p>
         <h2 class="field-heading spaced-heading">推荐数据偏好</h2><p class="small-note">你来决定，推荐可以参考哪些信息。</p>
         <button type="button" @click="open('interests')">修改身份、兴趣和推荐使用偏好</button>
         <template v-if="authState.user">

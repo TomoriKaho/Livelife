@@ -2,6 +2,7 @@ import { authState, readAuthToken, clearSession, onAuthSessionChange } from './a
 import { checkAndroidStatus } from '../platform/android-config';
 import { getApiBaseUrl } from '../platform/web';
 import { usableCurrentLocation } from '../platform/location-tracker';
+import { browsingCampus } from '../data/campus';
 import { readAgentEvents } from './agent-stream.mjs';
 
 const STORAGE_KEY = 'livelife.agent.session.v3';
@@ -176,7 +177,7 @@ export async function sendAgentMessage(
     const response = await fetch(`${base()}/agent/sessions/${encodeURIComponent(sessionId)}/messages/stream`, {
       method: 'POST',
       headers: { ...headers(captured.token), Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, client_request_id: clientRequestId, location }),
+      body: JSON.stringify({ content, client_request_id: clientRequestId, browsing_campus: browsingCampus.name, location }),
       signal: combined,
     });
     assertIdentity(captured);

@@ -1,6 +1,7 @@
 <script setup>
 import { RouterLink } from 'vue-router';
 import AppIcon from './AppIcon.vue';
+import { browsingCampus } from '../data/campus';
 import BalloonArt from '../pages/onboarding/BalloonArt.vue';
 defineEmits(['notify']);
 </script>
@@ -11,7 +12,7 @@ defineEmits(['notify']);
       <BalloonArt compact />
       <span class="brand-word">LiveLife</span>
     </RouterLink>
-    <span class="campus"><AppIcon name="pin" />燕园<AppIcon class="campus-caret" name="chevron" /></span>
+    <span class="campus"><AppIcon name="pin" />{{ browsingCampus.shortName }}<AppIcon class="campus-caret" name="chevron" /></span>
     <button class="icon-button notification-button" type="button" aria-label="消息通知" @click="$emit('notify')">
       <AppIcon name="bell" />
     </button>

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -62,6 +63,7 @@ class LocationContext(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str
     client_request_id: UUID
+    browsing_campus: Literal["北京大学燕园校区"] | None = None
     location: LocationContext | None = None
 
 

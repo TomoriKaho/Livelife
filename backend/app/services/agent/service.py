@@ -263,6 +263,7 @@ def begin_request(
     client_request_id: UUID,
     ip: str,
     location: dict | None = None,
+    browsing_campus: str | None = None,
 ) -> dict:
     content = content.strip()
     if not content:
@@ -345,7 +346,9 @@ def begin_request(
         )
         from app.services.agent.context import conversation_context
 
-        history, retrieval_query, pinned = conversation_context(completed, content, now, location)
+        history, retrieval_query, pinned = conversation_context(
+            completed, content, now, location, browsing_campus=browsing_campus
+        )
         sources = search_information(
             session,
             retrieval_query,
