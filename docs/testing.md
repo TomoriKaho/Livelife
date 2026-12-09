@@ -119,6 +119,8 @@ Actions 的 Artifacts 保存日志及版本/校验记录，Android APK 从独立
 
 安装、覆盖升级、本地调试和手动选择前后端见[Android 工程教程](../frontend/android/README.md)。构建、签名和配置维护见[分发工具](../deploy/ANDROID.md)。验收先核对手机中实际安装的版本，再按以下清单操作。
 
+main 自动补包的双向完成顺序、旧回调、并发和纯后端提交由[分发控制回归](../deploy/tests/README.md#android-稳定入口补包)覆盖。线上验收另核对下载页的客户端 SHA 和 versionCode。
+
 ### 真机验收记录
 
 由另一名成员在 PR 评论中填写，未执行项目写“未测”，不要用网页或模拟器结果替代真机结果：

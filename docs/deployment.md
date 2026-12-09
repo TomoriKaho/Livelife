@@ -106,6 +106,8 @@ main 的稳定下载页为 `https://192.144.253.40/downloads/android/staging/`�
 | 已指定联调目标 | 保留所选固定 SHA |
 | 只有后端 | 不自动打包，手动选择客户端和该后端构建 |
 
+main 的前端发布、后端部署就绪和定时对账都会检查 Android 稳定入口。控制器按最新已发布且与 main 前端目录一致的客户端 SHA 补包；只有后端变化、对应客户端已有有效包时复用原 versionCode。具体门槛见[分发维护](../deploy/ANDROID.md#发布顺序与恢复)。
+
 网页绑定可更新配置，已安装 APK 的固定配对需要重新打包。下载安装、覆盖升级和手动构建见[Android 教程](../frontend/android/README.md)；签名、包内配置与恢复见[分发维护](../deploy/ANDROID.md)。
 
 ## 预览保留与回收

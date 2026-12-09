@@ -49,6 +49,18 @@ class WebActions:
                 'frontend_changed': current.get('frontend') != base.get('frontend'),
                 'backend_changed': current.get('backend') != base.get('backend'), 'backend_tree': current.get('backend')}
 
+    def frontend_context(self, branch, commit):
+        context = self.context(branch, commit)
+        if context is not None or branch != 'main':
+            return context
+        head = self.commit('main')['sha']
+        if self.tree(commit)['frontend'] != self.tree(head)['frontend']:
+            return None
+        context = self.context('main', head)
+        # Keep the artifact's actual SHA for build_artifact validation, but use
+        # current main's backend tree when choosing the staging deployment.
+        return {**context, 'source_sha': commit} if context is not None else None
+
     def database_request(self, branch, base):
         request = {'branch': branch, 'source_branch': base}
         if base != 'main' and branch != 'main':
@@ -77,7 +89,8 @@ class WebActions:
 
     def sync_web(self, branch, commit=None, manifest=None, bundle=None, generation=None, renew=True, job=None):
         commit = commit or self.commit(branch)['sha']
-        context = self.context(branch, commit)
+        context = (self.frontend_context(branch, commit) if manifest and branch == 'main'
+                   else self.context(branch, commit))
         if context is None:
             return {'status': 'superseded'}
         prior = self.rpc({'op': 'web_lookup', 'environment': context['environment']})
