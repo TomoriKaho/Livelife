@@ -361,6 +361,84 @@ class _FakeAsyncClient:
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    "case", ["direct", "read", "bad_rank", "two_calls", "interrupted", "length"]
+)
+async def test_reasoning_model_stream_with_fulltext_tool(sessions, monkeypatch, case):
+    from app.services.agent.llm import FullTextRequest
+
+    with sessions() as db, db.begin():
+        make_information(db, title="百讲入场", content="东门步行")
+    with sessions() as db:
+        sources = search_information(db, "百讲入场")
+    assert len(sources) == 1
+    config = settings(
+        llm_base_url="https://llm.example.test/v1/chat/completions",
+        llm_api_key="test-key",
+        llm_model="gpt-6.1-sol",
+        llm_reasoning_effort="high",
+    )
+    call = {
+        "type": "function_call",
+        "name": "read_fulltext",
+        "arguments": json.dumps({"ranks": [2 if case == "bad_rank" else 1]}),
+    }
+    output = {"type": "message"} if case == "direct" else call
+    events = (
+        [{"type": "response.output_text.delta", "delta": "你好"}]
+        if case == "direct"
+        else [{"type": "response.output_item.done", "item": call}]
+    )
+    if case == "length":
+        events.append(
+            {
+                "type": "response.incomplete",
+                "response": {"incomplete_details": {"reason": "max_output_tokens"}},
+            }
+        )
+    elif case != "interrupted":
+        events.append(
+            {
+                "type": "response.completed",
+                "response": {
+                    "status": "completed",
+                    "output": [output, call] if case == "two_calls" else [output],
+                    "usage": {"input_tokens": 30, "output_tokens": 4},
+                },
+            }
+        )
+    fake = _FakeAsyncClient(_FakeStreamResponse(["data: " + json.dumps(e) for e in events]))
+    monkeypatch.setattr("app.services.agent.llm.httpx.AsyncClient", lambda **_: fake)
+    stream = stream_completion(
+        config, history=[{"role": "user", "content": "你好呀"}], sources=sources
+    )
+    errors = {
+        "bad_rank": "model_invalid_fulltext_request",
+        "two_calls": "model_invalid_fulltext_request",
+        "interrupted": "model_incomplete_stream",
+        "length": "model_length_limit",
+    }
+    if case in errors:
+        with pytest.raises(AgentModelError, match=errors[case]):
+            async for value, _ in stream:
+                assert not isinstance(value, FullTextRequest)
+    else:
+        result = [item async for item in stream]
+        assert [v for v, _ in result if v is not None] == (
+            ["你好"] if case == "direct" else [FullTextRequest((1,))]
+        )
+        assert [u for _, u in result if u] == [{"input_tokens": 30, "output_tokens": 4}]
+    _, url, req = fake.calls[0]
+    assert url == "https://llm.example.test/v1/responses"
+    payload = req["json"]
+    assert payload["reasoning"] == {"effort": "high"} and payload["store"] is False
+    assert (
+        payload["tools"][0]["name"] == "read_fulltext" and payload["parallel_tool_calls"] is False
+    )
+    assert payload["max_output_tokens"] == config.max_output_tokens
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("effort", ["", "high"])
 async def test_model_stream_parses_text_and_usage(monkeypatch, effort):
     fake = _FakeAsyncClient(

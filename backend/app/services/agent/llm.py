@@ -1,5 +1,6 @@
 import json
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 
 import httpx
@@ -47,6 +48,23 @@ def _bounded_history(history: list[dict[str, str]], max_chars: int) -> list[dict
 @dataclass(frozen=True)
 class FullTextRequest:
     ranks: tuple[int, ...]
+
+
+def _fulltext_request(name, arguments, sources):
+    if name != "read_fulltext" or not isinstance(arguments, str) or len(arguments) > 512:
+        raise AgentModelError("model_invalid_fulltext_request")
+    try:
+        ranks = json.loads(arguments)["ranks"]
+    except (ValueError, TypeError, KeyError) as error:
+        raise AgentModelError("model_invalid_fulltext_request") from error
+    valid = {s.rank for s in sources}
+    if (
+        not isinstance(ranks, list)
+        or not ranks
+        or any(type(r) is not int or r not in valid for r in ranks)
+    ):
+        raise AgentModelError("model_invalid_fulltext_request")
+    return FullTextRequest(tuple(dict.fromkeys(ranks)))
 
 
 def _read_tool(sources):
@@ -173,6 +191,58 @@ def estimate_input_tokens(settings, *, history, sources, allow_fulltext=True) ->
     return chars // 4
 
 
+async def _response_events(response, sources):
+    """Forward answer deltas, but only honor tool calls from a completed response."""
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        try:
+            event = json.loads(line[5:].strip())
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        if kind == "response.output_text.delta":
+            delta = event.get("delta")
+            if isinstance(delta, str) and delta:
+                yield delta, None
+        elif kind == "response.incomplete":
+            reason = (event.get("response", {}).get("incomplete_details") or {}).get("reason")
+            raise AgentModelError(
+                {
+                    "max_output_tokens": "model_length_limit",
+                    "content_filter": "model_content_filtered",
+                }.get(reason, "model_incomplete_stream")
+            )
+        elif kind in ("error", "response.failed"):
+            raise AgentModelError("model_unavailable")
+        elif kind == "response.refusal.delta":
+            raise AgentModelError("model_content_filtered")
+        elif kind == "response.completed":
+            final = event.get("response") or {}
+            output = final.get("output")
+            if (
+                final.get("status") != "completed"
+                or not isinstance(output, list)
+                or not all(isinstance(item, dict) for item in output)
+            ):
+                raise AgentModelError("model_incomplete_stream")
+            usage = final.get("usage") or {}
+            if all(type(usage.get(k)) is int for k in ("input_tokens", "output_tokens")):
+                yield None, {k: usage[k] for k in ("input_tokens", "output_tokens")}
+            calls = [item for item in output if item.get("type") == "function_call"]
+            if len(calls) > 1:
+                raise AgentModelError("model_invalid_fulltext_request")
+            if calls:
+                yield (
+                    _fulltext_request(calls[0].get("name"), calls[0].get("arguments"), sources),
+                    None,
+                )
+            return
+    raise AgentModelError("model_incomplete_stream")
+
+
 async def stream_completion(
     settings: AgentSettings,
     *,
@@ -186,25 +256,40 @@ async def stream_completion(
     messages = completion_messages(
         settings, history=history, sources=sources, allow_fulltext=allow_fulltext
     )
-    url = settings.llm_base_url
-    if not url.endswith("/chat/completions"):
-        url += "/chat/completions"
-    payload = {
-        "model": settings.llm_model,
-        "messages": messages,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-    }
-
-    if sources and allow_fulltext:
-        payload["tools"] = [_read_tool(sources)]
-
-    if settings.llm_reasoning_effort:
-        payload["reasoning_effort"] = settings.llm_reasoning_effort
-        payload["max_completion_tokens"] = settings.max_output_tokens
+    base = settings.llm_base_url.removesuffix("/chat/completions")
+    tool = _read_tool(sources) if sources and allow_fulltext else None
+    # This model supports reasoning with function tools on the Responses endpoint.
+    use_responses = bool(
+        tool and settings.llm_model == "gpt-6.1-sol" and settings.llm_reasoning_effort
+    )
+    if use_responses:
+        url = base + "/responses"
+        payload = {
+            "model": settings.llm_model,
+            "input": messages,
+            "stream": True,
+            "store": False,
+            "reasoning": {"effort": settings.llm_reasoning_effort},
+            "max_output_tokens": settings.max_output_tokens,
+            "parallel_tool_calls": False,
+            "tools": [{"type": "function", **tool["function"]}],
+        }
     else:
-        payload["max_tokens"] = settings.max_output_tokens
-        payload["temperature"] = 0.2
+        url = base + "/chat/completions"
+        payload = {
+            "model": settings.llm_model,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        if tool:
+            payload["tools"] = [tool]
+        if settings.llm_reasoning_effort:
+            payload["reasoning_effort"] = settings.llm_reasoning_effort
+            payload["max_completion_tokens"] = settings.max_output_tokens
+        else:
+            payload["max_tokens"] = settings.max_output_tokens
+            payload["temperature"] = 0.2
 
     try:
         async with api_stream(
@@ -217,6 +302,11 @@ async def stream_completion(
         ) as response:
             if response.status_code < 200 or response.status_code >= 300:
                 raise AgentModelError("model_unavailable")
+            if use_responses:
+                async with aclosing(_response_events(response, sources)) as events:
+                    async for item in events:
+                        yield item
+                return
             saw_done = False
             tool_name = ""
             arguments = ""
@@ -280,19 +370,7 @@ async def stream_completion(
                             {"input_tokens": input_tokens, "output_tokens": output_tokens},
                         )
             if saw_tool and finish_reason == "tool_calls" and saw_done:
-                try:
-                    ranks = json.loads(arguments)["ranks"]
-                except (ValueError, TypeError, KeyError) as error:
-                    raise AgentModelError("model_invalid_fulltext_request") from error
-                valid = {s.rank for s in sources}
-                if (
-                    tool_name != "read_fulltext"
-                    or not isinstance(ranks, list)
-                    or not ranks
-                    or any(type(r) is not int or r not in valid for r in ranks)
-                ):
-                    raise AgentModelError("model_invalid_fulltext_request")
-                yield FullTextRequest(tuple(dict.fromkeys(ranks))), None
+                yield _fulltext_request(tool_name, arguments, sources), None
             else:
                 _validate_stream_termination(saw_done=saw_done, finish_reason=finish_reason)
                 if saw_tool:
