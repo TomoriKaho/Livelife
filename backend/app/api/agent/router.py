@@ -60,6 +60,9 @@ def _agent_user(
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
+# Keep idle streams below the preview gateway's 30-second upstream read timeout.
+SSE_HEARTBEAT_SECONDS = 10
+
 
 def _factory(request: Request):
     database: Database = request.app.state.database
@@ -386,7 +389,9 @@ async def send_message(
 
     async def guarded_events() -> AsyncIterator[str]:
         nonlocal timed_out
-        deadline = asyncio.get_running_loop().time() + settings.llm_timeout_seconds
+        loop = asyncio.get_running_loop()
+        last_write = loop.time()
+        deadline = last_write + settings.llm_timeout_seconds
         stream = events()
         pending = None
 
@@ -421,7 +426,7 @@ async def send_message(
         watchdog = asyncio.create_task(deadline_watchdog())
         try:
             while True:
-                remaining = deadline - asyncio.get_running_loop().time()
+                remaining = deadline - loop.time()
                 if timed_out or remaining <= 0:
                     timed_out = True
                     yield _sse("error", {"code": "model_timeout", "retryable": True})
@@ -432,11 +437,18 @@ async def send_message(
                 if pending is None:
                     pending = asyncio.create_task(anext(stream))
                 done, _ = await asyncio.wait({pending}, timeout=min(1, remaining))
-                if not done or timed_out:
+                if timed_out:
+                    continue
+                if not done and loop.time() - last_write < SSE_HEARTBEAT_SECONDS:
                     continue
                 if not still_authenticated():
                     yield _sse("error", {"code": "authentication_required", "retryable": False})
                     return
+                last_write = loop.time()
+                if not done:
+                    # SSE comments keep the connection open without advancing the model iterator.
+                    yield ": keep-alive\n\n"
+                    continue
                 try:
                     event = pending.result()
                 except StopAsyncIteration:
