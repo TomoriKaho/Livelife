@@ -86,7 +86,12 @@ class RemoteActions:
                 {"status": "skipped", "reason": "invalid or fork build request"}
             )
         commit = sha(run["head_sha"])
-        context = self.context(run["head_branch"], commit)
+        resolve_context = (
+            self.frontend_context
+            if component == "frontend" and run["head_branch"] == "main"
+            else self.context
+        )
+        context = resolve_context(run["head_branch"], commit)
         if context is None:
             return self.summary(
                 {"status": "superseded", "reason": "branch moved, deleted or PR closed"}
@@ -134,7 +139,7 @@ class RemoteActions:
                     self.sync_web(run["head_branch"], commit)
             raise
         # Source can change or the PR can close while it waits in the queue.
-        context = self.context(run["head_branch"], commit)
+        context = resolve_context(run["head_branch"], commit)
         if context is None:
             return self.summary(
                 {
@@ -151,7 +156,8 @@ class RemoteActions:
                                           generation=generation, job=result["id"])
             else:
                 published = self.summary({"status": "checked", "reason": "web publication switch disabled"})
-            self.sync_android(run["head_branch"], commit, generation, run["id"], run.get("run_attempt", 1),
+            self.sync_android(run["head_branch"], None if run["head_branch"] == "main" else commit,
+                              generation, run["id"], run.get("run_attempt", 1),
                               checked_frontend=commit)
             return published
         if not result["result"]["available"]:

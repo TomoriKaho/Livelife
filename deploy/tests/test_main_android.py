@@ -145,6 +145,61 @@ class MainAndroidTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT COUNT(*) FROM jobs WHERE component='android'").fetchone()[0], 1)
         self.sign.assert_called_once()
 
+    def test_backend_only_advance_during_frontend_checks_keeps_successful_source(self):
+        for web_enabled in ("true", "false"):
+            for backend_first in (True, False):
+                with self.subTest(web=web_enabled, backend_first=backend_first):
+                    case = MainAndroidTests()
+                    case.setUp()
+                    try:
+                        with patch.dict(os.environ, LIVELIFE_FRONTEND_ENABLED=web_enabled):
+                            def course(request):
+                                result = case.course(request)
+                                if request["component"] == "frontend":
+                                    case.meta.heads["main"] = BACKEND_ONLY
+                                    if backend_first:
+                                        case.complete("backend", BACKEND_ONLY, 16)
+                                return result
+                            case.c.wait_build = course
+                            case.complete("frontend", run=12)
+                            checked = case.registry.web.lookup("main")["latest_frontend_check"]
+                            self.assertIsNotNone(checked)
+                            self.assertEqual(checked["source_sha"], C)
+                            if not backend_first:
+                                self.assertEqual(case.registry.apks.lookup("main")["status"], "missing")
+                                case.complete("backend", BACKEND_ONLY, 16)
+                            case.c.sync_android("main")
+                            case.assert_package(C)
+                            self.assertEqual(case.registry.apks.lookup("main")["backend_sha"], BACKEND_ONLY)
+                            if web_enabled == "true":
+                                page = case.registry.web.lookup("main")
+                                self.assertEqual((page["status"], page["frontend_sha"]), ("ready", C))
+                            case.sign.assert_called_once()
+                    finally:
+                        case.doCleanups()
+
+    def test_delayed_frontend_callback_after_backend_only_advance_is_reusable(self):
+        self.meta.heads["main"] = BACKEND_ONLY
+        self.complete("backend", BACKEND_ONLY, 16)
+        self.complete("frontend", C, 12)
+        self.assert_package(C)
+        self.assertEqual(self.registry.apks.lookup("main")["backend_sha"], BACKEND_ONLY)
+        self.sign.assert_called_once()
+
+    def test_changed_frontend_during_checks_does_not_save_or_package_old_result(self):
+        def course(request):
+            result = self.course(request)
+            if request["component"] == "frontend":
+                self.meta.heads["main"] = A
+            return result
+        self.c.wait_build = course
+        self.complete("frontend", run=12)
+        self.assertIsNone(self.registry.web.lookup("main")["latest_frontend_check"])
+        self.complete("backend", A, 16)
+        self.c.sync_android("main")
+        self.assertEqual(self.registry.apks.lookup("main")["status"], "missing")
+        self.sign.assert_not_called()
+
     def test_schedule_backfills_missing_apk_from_ready_web(self):
         self.complete("backend", run=11)
         with patch.object(self.c, "sync_android"):

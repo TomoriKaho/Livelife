@@ -67,7 +67,7 @@ GitHub Runner；通过后才提交课程机任务，后者保留普通回归、�
 
 ### Android 稳定入口补包
 
-从仓库根目录执行 `python3 -m unittest discover -s deploy/tests -p test_main_android.py -v`。测试从控制器接收 workflow_run 开始，用临时 SQLite 注册表和构建队列验证前端或后端先完成、后台对账补包、同一候选并发只用一个队列任务与 versionCode、旧前端拒绝发布、纯后端更新复用及关闭网页发布时的检查门槛。GitHub、编译、签名和服务器路由使用替身。真实下载、覆盖升级及设备行为另按[真机验收](../../docs/testing.md#真机验收记录)记录。
+从仓库根目录执行 `python3 -m unittest discover -s deploy/tests -p test_main_android.py -v`。测试从控制器接收 workflow_run 开始，用临时 SQLite 注册表和构建队列验证前端或后端先完成、后台对账补包、同一候选并发只用一个队列任务与 versionCode、旧前端拒绝发布、纯后端更新复用及关闭网页发布时的检查门槛。另覆盖前端检查期间 main 仅更新后端，在网页开关和后端完成顺序的不同组合下保留原始成功 SHA 并完成补包；前端目录真正变化时不保存或发布旧结果。GitHub、编译、签名和服务器路由使用替身。真实下载、覆盖升级及设备行为另按[真机验收](../../docs/testing.md#真机验收记录)记录。
 
 ### 部署控制的 SSH 复用回归
 
