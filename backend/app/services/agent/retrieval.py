@@ -11,8 +11,16 @@ from sqlalchemy import Float, case, cast, func, literal, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.db.models import InformationRecord, RetrievalChunk, RetrievalState
+from app.db.models import (
+    ActivityRecord,
+    InformationRecord,
+    MapPlaceRecord,
+    RetrievalChunk,
+    RetrievalState,
+)
 from app.db.vector import Vector
+from app.services.agent.schemas import CitationResourceType
+from app.services.content.activities import public_activity_clause
 from app.services.retrieval.chunks import context_header, split_record
 from app.services.retrieval.config import RetrievalSettings, get_retrieval_settings
 from app.services.retrieval.constraints import constraints
@@ -34,18 +42,25 @@ class RetrievedInformation:
     content: str
     score: float
     activity_status: str = "scheduled"
+    resource_type: CitationResourceType = "unknown"
+    map_building_id: str | None = None
 
     def citation(self, rank: int) -> dict:
         body = self.content.strip()
-        parsed_url = urlparse(self.source_url or "")
-        safe_url = (
-            self.source_url
-            if parsed_url.scheme in {"http", "https"} and parsed_url.netloc
-            else None
-        )
+        try:
+            parsed_url = urlparse(self.source_url or "")
+            safe_url = (
+                self.source_url
+                if parsed_url.scheme in {"http", "https"} and parsed_url.hostname
+                else None
+            )
+        except ValueError:
+            safe_url = None
         return {
             "rank": rank,
             "information_id": str(self.id),
+            "resource_type": self.resource_type,
+            "map_building_id": self.map_building_id,
             "title": self.title,
             "source_url": safe_url,
             "platform": self.platform,
@@ -268,6 +283,22 @@ def search_information(
         combined.values(),
         key=lambda item: (item[0].id not in pinned_ids, -item[2], -item[3], item[0].id.hex),
     )
+    selected = ordered[:limit]
+    if not selected:
+        return ()
+    # Resolve only the final candidates, using the same visibility rules as public detail.
+    buildings = dict(
+        session.execute(
+            select(InformationRecord.id, MapPlaceRecord.building_id)
+            .outerjoin(ActivityRecord, ActivityRecord.id == InformationRecord.id)
+            .outerjoin(MapPlaceRecord, MapPlaceRecord.id == InformationRecord.place_id)
+            .where(
+                InformationRecord.id.in_([row.id for row, *_ in selected]),
+                InformationRecord.record_kind.in_(("legacy", "activity")),
+                public_activity_clause(),
+            )
+        ).all()
+    )
     return tuple(
         RetrievedInformation(
             id=row.id,
@@ -283,6 +314,12 @@ def search_information(
             content=_evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
             score=score,
             activity_status=row.activity_status,
+            resource_type="activity"
+            if row.id in buildings
+            else "article"
+            if row.record_kind == "article"
+            else "unknown",
+            map_building_id=buildings.get(row.id),
         )
-        for row, body, score, _ in ordered[:limit]
+        for row, body, score, _ in selected
     )

@@ -2,6 +2,7 @@
 export function createBrowseContext<T>() {
   let saved: { position: number; value: T } | null = null;
   return {
+    clear() { saved = null; },
     save(position: unknown, value: T) {
       saved = typeof position === 'number' && Number.isInteger(position) ? { position, value: JSON.parse(JSON.stringify(value)) as T } : null;
     },

@@ -1,4 +1,9 @@
 <script>
+import { createBrowseContext } from './map/browse-context';
+import { onAuthSessionChange } from '../api/auth';
+
+const citationReturn = createBrowseContext();
+onAuthSessionChange(citationReturn.clear);
 export const pageMeta = {
   key: 'agent', id: 'D-06', title: 'LiLi 智能助手', placeholder: 'Agent 对话页',
   label: 'AGENT', eyebrow: '', icon: 'agent', accent: 'lavender', nav: 'agent',
@@ -13,6 +18,7 @@ import { registerBackHandler } from '../platform/android-navigation';
 import { sessionShuffle } from '../data/session-style';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { loadAgentSession, rateAgentMessage, sendAgentMessage, listAgentSessions, createAgentSession, closeAgentSession, loadAgentMessages, selectAgentSession, selectAgentDraft, pinAgentSession } from '../api/agent';
+import AgentCitationLinks from './agent/AgentCitationLinks.vue';
 import AgentIcon from './agent/AgentIcon.vue';
 import AgentQuota from './agent/AgentQuota.vue';
 import LiLiAvatar from './agent/LiLiAvatar.vue';
@@ -98,7 +104,16 @@ function viewMessage(message, index) {
     requestId: message.request_id || null,
   };
 }
+let returnTarget = citationReturn.take(window.history.state?.position);
+function rememberCitation(event, message, citation) {
+  if (!session.value || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  citationReturn.save(window.history.state?.position, {
+    sessionId: session.value.session_id, messageId: message.id, rank: citation.rank,
+    action: event.currentTarget.dataset.action, draft: draft.value, revision: authState.revision,
+  });
+}
 async function loadConversation(id) {
+  if (returnTarget?.revision !== authState.revision || returnTarget?.sessionId !== id) returnTarget = null;
   wantedSessionId.value = id || null; conversationError.value = '';
   const generation = ++selectionGeneration;
   activeRequestController?.abort(); sending.value = false;
@@ -113,7 +128,30 @@ async function loadConversation(id) {
     session.value = result.session;
     messages.value = result.messages.map(viewMessage);
     nextBefore.value = result.next_before;
-    await nextTick(); conversation.value?.scrollToBottom();
+    const target = returnTarget;
+    if (target && result.session?.session_id === target.sessionId) {
+      // Older citations can be outside the most recent page after returning.
+      while (!messages.value.some(message => message.id === target.messageId) && nextBefore.value) {
+        const before = nextBefore.value;
+        const page = await loadAgentMessages(id, before);
+        if (generation !== selectionGeneration || revision !== authState.revision) return;
+        messages.value = [...page.messages.map(viewMessage), ...messages.value];
+        nextBefore.value = page.next_before;
+        if (nextBefore.value >= before) break;
+      }
+      draft.value = target.draft;
+      loading.value = false;
+      await nextTick();
+      if (generation !== selectionGeneration) return;
+      const card = document.getElementById(`citation-${target.messageId}-${target.rank}`);
+      const link = card?.querySelector(`[data-action="${target.action}"]`);
+      conversation.value?.refresh();
+      link?.focus({ preventScroll: true });
+      if (!link) conversation.value?.scrollToBottom(0);
+      returnTarget = null;
+    } else {
+      await nextTick(); conversation.value?.scrollToBottom();
+    }
   } catch (error) {
     if (revision !== authState.revision || generation !== selectionGeneration) return;
     if (error.message === 'authentication_required') { router.replace('/onboarding'); return; }
@@ -365,6 +403,7 @@ watch(historyOpen, async open => {
   } else { releaseDrawer(); if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }); }
 });
 watch(() => authState.revision, () => {
+  returnTarget = null;
   activeRequestController?.abort();
   selectionGeneration++; historyGeneration++; history.value = []; historyQuery.value = ''; historyOffset.value = null; nextBefore.value = null; conversationError.value = ''; wantedSessionId.value = null;
   messages.value = []; session.value = null; draft.value = ''; temporaryExists.value = false; temporaryText.value = ''; menuItem.value = null;
@@ -372,7 +411,8 @@ watch(() => authState.revision, () => {
   if (mounted.value) router.replace('/onboarding');
 }, { flush: 'sync' });
 onMounted(async () => {
-  void loadConversation();
+  if (returnTarget?.revision !== authState.revision) returnTarget = null;
+  void loadConversation(returnTarget?.sessionId);
   restingViewportHeight = viewportHeight(); mounted.value = true;
   document.addEventListener('keydown', keydown);
   window.addEventListener('resize', queueLayout); window.addEventListener('scroll', queueLayout, { passive: true });
@@ -428,9 +468,13 @@ onBeforeUnmount(removeNativeBack);
             <template v-if="message.role === 'agent' && message.status === 'completed'"><button type="button" class="rating-action" :class="{ selected: message.rating === 'like' }" :aria-pressed="message.rating === 'like'" aria-label="点赞回答" @click="rate(message, 'like')"><AgentIcon name="like" /></button><button type="button" class="rating-action" :class="{ selected: message.rating === 'dislike' }" :aria-pressed="message.rating === 'dislike'" aria-label="点踩回答" @click="rate(message, 'dislike')"><AgentIcon name="dislike" /></button></template>
           </div>
           <div v-if="message.role === 'agent' && message.citations.length" class="citation-list" aria-label="回答来源">
-            <a v-for="citation in message.citations" :key="citation.information_id" class="citation-link" :href="citation.source_url || undefined" :target="citation.source_url ? '_blank' : undefined" :rel="citation.source_url ? 'noopener noreferrer' : undefined">
-              <AgentIcon name="file" /><span><strong>[S{{ citation.rank }}] {{ citation.title || citation.platform + ' 信息' }}</strong><small>{{ citation.published_at ? new Date(citation.published_at).toLocaleDateString('zh-CN') : citation.platform }} · {{ citation.snippet }}</small></span>
-            </a>
+            <div v-for="citation in message.citations" :key="citation.rank" :id="`citation-${message.id}-${citation.rank}`" class="citation-card">
+              <AgentIcon name="file" />
+              <div><strong>[S{{ citation.rank }}] {{ citation.title || citation.platform + ' 信息' }}</strong>
+                <small>{{ citation.published_at ? new Date(citation.published_at).toLocaleDateString('zh-CN') : citation.platform }} · {{ citation.snippet }}</small>
+                <AgentCitationLinks :citation="citation" @navigate="rememberCitation($event, message, citation)" />
+              </div>
+            </div>
           </div>
         </div>
       </article>
@@ -472,7 +516,7 @@ onBeforeUnmount(removeNativeBack);
 .message-content { max-width: calc(100% - 49px); min-width: 0; }.message-user .message-content { max-width: calc(100% - 49px); }
 .message-bubble { padding: 11px 16px 12px; min-height: 49px; background: transparent; }.message-text { margin: 0; font-size: 14px; line-height: 1.85; overflow-wrap: anywhere; white-space: pre-wrap; }.message-text strong { font-weight: 400; -webkit-text-stroke: .35px var(--ink); text-decoration: underline; text-decoration-color: #20304b44; text-decoration-thickness: 3px; text-underline-offset: 3px; }.message-status-note { margin: 0; font-size: 11px; line-height: 1.55; color: #8c3b32; }.message-text + .message-status-note { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #20304b2b; }
 .message-actions { display: flex; align-items: center; gap: 0; margin: 1px 1px 0; min-height: 34px; }.message-user .message-actions { justify-content: flex-end; }.message-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 3px; padding: 7px 6px; min-height: 34px; border: 0; background: transparent; color: var(--muted); font-size: 10px; white-space: nowrap; }.message-actions .agent-icon { width: 14px; height: 14px; stroke-width: 1.8; }.message-actions .rating-action { min-width: 34px; }.message-actions .rating-action .agent-icon { width: 16px; height: 16px; }.message-actions .selected { color: #245888; }.message-actions .selected .agent-icon { fill: #9ac8f244; stroke-width: 2.2; }.message-actions button:disabled { opacity: .35; cursor: default; }
-.citation-list { display: grid; gap: 6px; margin: 6px 2px 2px; }.citation-link { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border: 1px solid #7c9eb433; border-radius: 10px; color: var(--ink); text-decoration: none; background: #fff8; }.citation-link .agent-icon { width: 16px; height: 16px; flex: none; margin-top: 1px; }.citation-link span { min-width: 0; }.citation-link strong,.citation-link small { display: block; }.citation-link strong { font-size: 11px; font-weight: 600; }.citation-link small { margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.4; }.citation-link:hover { background: #fff; }
+.citation-list { display: grid; gap: 6px; margin: 6px 2px 2px; }.citation-card { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border: 1px solid #7c9eb433; border-radius: 10px; color: var(--ink); text-decoration: none; background: #fff8; }.citation-card .agent-icon { width: 16px; height: 16px; flex: none; margin-top: 1px; }.citation-card > div { min-width: 0; overflow-wrap: anywhere; }.citation-card strong,.citation-card small { display: block; }.citation-card strong { font-size: 11px; font-weight: 600; }.citation-card small { margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .thinking-message { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; white-space: nowrap; }.thinking-orbit { position: relative; display: block; width: 22px; height: 22px; flex: none; }.thinking-orbit i { position: absolute; width: 5px; height: 5px; background: var(--ink); border-radius: 45% 55% 50% 48%; opacity: .6; }.thinking-orbit i:nth-child(1) { left: 8px; top: 1px; }.thinking-orbit i:nth-child(2) { left: 1px; top: 13px; }.thinking-orbit i:nth-child(3) { right: 1px; top: 13px; }.thinking-dots { display: inline-flex; margin-left: 2px; }.thinking-dots i { font-style: normal; margin: 0 1px; }
 .withdrawn-message { font-size: 11px; color: var(--muted); margin: 14px 8px; }.is-withdrawn .message-avatar { opacity: .45; }
 .edit-message { display: block; width: 100%; resize: vertical; min-height: 60px; border: 0; background: transparent; font: inherit; font-size: 14px; line-height: 1.8; color: var(--ink); outline-offset: 2px; }.edit-actions { display: flex; gap: 15px; justify-content: flex-end; margin-top: 8px; }.edit-actions button { padding: 6px; background: transparent; border: 0; font-size: 12px; }.edit-actions button:last-child { color: #245888; }

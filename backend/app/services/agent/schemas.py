@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -37,7 +38,12 @@ class MessageUsage(BaseModel):
     estimated: bool
 
 
+CitationResourceType = Literal["activity", "article", "unknown"]
+
+
 class CitationResponse(BaseModel):
+    resource_type: CitationResourceType = "unknown"
+    map_building_id: str | None = None
     rank: int
     information_id: UUID
     title: str | None

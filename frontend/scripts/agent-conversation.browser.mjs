@@ -28,6 +28,7 @@ export async function verifyAgentConversation() {
   const resetAt = new Date(Date.now() + 60_000).toISOString();
   let balance = 1000, reserved = 0, quotaReads = 0;
   let failQuota = false, holdQuota = false, releaseQuota;
+  let olderReply;
   const session = { session_id: crypto.randomUUID(), session_token: 'browser-test-only', expires_at: new Date(Date.now() + 86400000).toISOString() };
   const bubbles = () => document.querySelectorAll('#app .message-agent .message-bubble');
   const users = () => document.querySelectorAll('#app .message-user');
@@ -68,7 +69,11 @@ export async function verifyAgentConversation() {
         return Response.json({ owner: 'browser-user', items: [], limited: false, as_of: new Date().toISOString(), remote_push_available: false });
       }
       if (path.endsWith('/agent/sessions')) return init?.method === 'POST' ? Response.json(session, {status:201}) : Response.json({items:[],next_offset:null});
-      if (path.endsWith(`/agent/sessions/${session.session_id}`)) return Response.json({ ...session, messages: [] });
+      if (path.endsWith(`/agent/sessions/${session.session_id}`)) {
+        const older = new URL(url, location.href).searchParams.has('before');
+        return Response.json({ ...session, messages: older && olderReply ? [olderReply] : [], next_before: olderReply && !older ? 2 : null });
+      }
+      if (path.includes('/content/activities/')) return Response.json({ detail: 'Activity unavailable' }, { status: 404 });
       if (path.endsWith('/messages/stream')) {
         const request = { body: JSON.parse(init.body), controller: null };
         requests.push(request);
@@ -109,12 +114,26 @@ export async function verifyAgentConversation() {
     assert(sendButton().disabled, 'duplicate send is disabled while streaming');
     await openHistory();
     balance = 935; reserved = 65;
-    emit(0, 'message_start', { message_id: crypto.randomUUID() });
+    const firstMessageId = crypto.randomUUID();
+    emit(0, 'message_start', { message_id: firstMessageId });
     await waitFor(() => quota().textContent.includes('93.5%'), 'In-flight reservation did not load');
     emit(0, 'delta', { text: '第一段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段', 'First delta was not rendered before completion');
     emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', snippet: '公开片段', source_url: 'https://example.test/source' });
     await waitFor(() => document.querySelector('#app .citation-link'), 'Citation was not rendered during streaming');
+    const event = { rank: 2, resource_type: 'activity', information_id: crypto.randomUUID(),
+      title: '讲座', platform: 'test', snippet: '回答时的证据', source_url: null };
+    const citations = [event,
+      { ...event, rank: 3, resource_type: 'article', map_building_id: 'r3249649', source_url: 'javascript:alert(1)' },
+      { ...event, rank: 4, information_id: 'broken-id', map_building_id: 'r3249649' },
+      { ...event, rank: 5, map_building_id: 'unmapped' },
+      { ...event, rank: 6, map_building_id: 'r3249649' }];
+    for (const citation of citations) emit(0, 'citation', citation);
+    const cards = () => [...document.querySelectorAll('.message-agent .citation-card')];
+    await waitFor(() => cards().length === 6, 'Missing citation cards');
+    const actions = cards().map(card => [...card.querySelectorAll('a')].map(link => link.dataset.action || 'source').join(','));
+    assert(actions.join('|') === 'source|detail|||detail|detail,map',
+      'old records, articles, unsafe URLs, invalid IDs and unmapped places expose only verified links');
     emit(0, 'delta', { text: '第二段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段第二段', 'Second delta was not rendered before completion');
     results.push('text and citations update incrementally before done');
@@ -187,6 +206,15 @@ export async function verifyAgentConversation() {
     await waitFor(() => position().atBottom, 'Sending while reading history did not force the bottom');
     complete(4);
     results.push('sending forces the bottom while streaming respects manual reading position');
+    olderReply = { id: firstMessageId, role: 'assistant', content: '第一段第二段', status: 'completed', citations: [event] };
+    await input('返回后继续提问');
+    cards()[1].querySelector('[data-action="detail"]').click();
+    await waitFor(() => router.currentRoute.value.path === '/detail', 'Activity detail did not open');
+    assert(router.currentRoute.value.query.id === event.information_id, 'detail route keeps the citation UUID');
+    router.back();
+    await waitFor(() => document.activeElement?.dataset.action === 'detail' && editor()?.value === '返回后继续提问',
+      'Back did not restore the older citation and draft');
+    assert(cards().length === 1 && cards()[0].textContent.includes('回答时的证据'), 'back restores the selected older message from server history');
     await openHistory();
     await waitFor(() => quota()?.textContent.includes('95.8%'), 'Reopened history did not refresh the balance');
     await closeHistory();
