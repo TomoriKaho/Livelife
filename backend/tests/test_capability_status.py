@@ -65,6 +65,10 @@ async def test_counts_only_current_eligible_work_and_sanitizes_errors(database):
     assert inspect()["classification"]["failed"] == {}
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux",
+    reason="course-host inspection requires Linux (fcntl and release bin/python layout)",
+)
 def test_inspects_already_running_pg_without_waking_a_stopped_cluster(tmp_path, request):
     if not request.config.getoption("--local-postgres"):
         pytest.skip("requires --local-postgres")

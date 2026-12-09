@@ -35,7 +35,7 @@ LIVELIFE_BRANCH_DB_INTEGRATION=1 <测试venv>/bin/python -m unittest discover -s
 
 ## 回归范围
 
-main 巡检用 `python3 -m unittest discover -s deploy/tests -p test_main_status.py` 检查版本不一致、游客推荐降级、模型目录错误、索引锁及 worker 退出/迟迟没有完成一轮。后端目录执行 `uv run --locked --group local-db pytest --local-postgres tests/test_capability_status.py`，覆盖缺迁移、过期分类、模型和额度错误，以及在已有 PostgreSQL 上运行只读巡检、停止后保持关闭。公网与课程机的复查步骤见[main 业务巡检](../README.md#main-业务巡检)。
+main 巡检用 `python3 -m unittest discover -s deploy/tests -p test_main_status.py` 检查版本不一致、游客推荐降级/空列表/无效列表及退出码、模型目录错误、索引锁及 worker 退出/迟迟没有完成一轮。后端目录执行 `uv run --locked --group local-db pytest --local-postgres tests/test_capability_status.py`，覆盖缺迁移、过期分类、模型和额度错误，以及在已有 PostgreSQL 上运行只读巡检、停止后保持关闭。课程机 PostgreSQL 子进程集成用例依赖 Linux 的 `fcntl` 和 release 目录布局，仅在 Linux 上配合 `--local-postgres` 运行；其他平台明确跳过，其余数据库巡检用例继续执行。公网与课程机的复查步骤见[main 业务巡检](../README.md#main-业务巡检)。
 
 ### RAG 发布与索引
 

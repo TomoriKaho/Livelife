@@ -73,7 +73,7 @@ class MainStatusTests(unittest.TestCase):
                 ),
                 "/api/staging/content/articles?limit=1": ({"items": []}, SHA),
                 "/api/staging/recommendations?limit=1": (
-                    {"degraded": True, "mode": "general"},
+                    {"items": [{}], "degraded": True, "mode": "general"},
                     SHA,
                 ),
             }[path]
@@ -82,6 +82,59 @@ class MainStatusTests(unittest.TestCase):
         self.assertTrue(report["database_connection"]["version_mismatch"])
         self.assertEqual(report["public_articles"]["status"], "empty")
         self.assertEqual(report["public_recommendations"]["status"], "degraded")
+
+    def test_recommendation_items_determine_health_and_exit_code(self):
+        cases = [
+            ({"items": [{}]}, False, "ok", 0),
+            ({"items": [{}]}, True, "degraded", 1),
+            ({"items": []}, False, "empty", 1),
+            ({"items": []}, True, "empty", 1),
+            ({"items": None}, False, "unverified", 1),
+            ({"items": {}}, False, "unverified", 1),
+            ({}, False, "unverified", 1),
+        ]
+        for payload, degraded, status, exit_code in cases:
+            with self.subTest(payload=payload, degraded=degraded):
+                responses = {
+                    "/staging/runtime-config.json": (
+                        {
+                            "environment": "main",
+                            "backend_mode": "staging",
+                            "api_base_url": public.ORIGIN + "/api/staging/",
+                            "frontend_sha": SHA,
+                            "backend_sha": SHA,
+                        },
+                        None,
+                    ),
+                    "/api/staging/health/ready": (
+                        {"status": "ok", "database": "connected"},
+                        SHA,
+                    ),
+                    "/api/staging/content/articles?limit=1": (
+                        {
+                            "items": [{"fetched_at": "2026-12-09T00:00:00+00:00"}],
+                        },
+                        SHA,
+                    ),
+                    "/api/staging/recommendations?limit=1": (
+                        {
+                            "mode": "general",
+                            "degraded": degraded,
+                            **payload,
+                        },
+                        SHA,
+                    ),
+                }
+                report = public.inspect_public(SHA, responses.__getitem__)
+                self.assertEqual(report["public_recommendations"]["status"], status)
+                with (
+                    patch.object(public, "inspect_public", return_value=report),
+                    patch.object(
+                        sys, "argv", ["check-main.py", "--expected-backend-sha", SHA]
+                    ),
+                    patch("builtins.print"),
+                ):
+                    self.assertEqual(public.main(), exit_code)
 
     def test_exited_stale_and_wrong_release_cycle(self):
         with (

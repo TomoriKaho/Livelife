@@ -70,7 +70,12 @@ def inspect_public(expected=None, get=fetch):
             else:
                 if data["mode"] != "general" or type(data["degraded"]) is not bool:
                     raise ValueError("unexpected public response")
-                if data["degraded"]:
+                rows = data["items"]
+                if not isinstance(rows, list):
+                    raise ValueError("invalid items")
+                if not rows:
+                    result["status"] = "empty"
+                elif data["degraded"]:
                     result["status"] = "degraded"
             if (configured and observed != configured) or (
                 expected and observed != expected
