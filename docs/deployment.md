@@ -14,7 +14,7 @@
 | 账户与 Agent 权限收紧 | 新代码默认及启动器关闭空白登录；需合并配套前后端、更新课程机启动器并重启，不能据本地检查认定线上已启用 | [账户/Agent 迁移](../backend/app/api/agent/API.md#登录失效与迁移)、[启动器操作](../deploy/README.md#预览数据库与启动门禁) |
 | GPT 测试模型 | 支持高推理参数及私有配置的固定 SHA 启用；具体已启用版本及真实调用结果记录在接入 PR | [测试模型配置](../deploy/README.md#测试模型配置) |
 | 个性化分类与应用内通知 | 仓库提供独立 worker，尚无共享服务器启用证据；Android 本地提醒需新包、用户授权及设备联网同步。本期不提供远程推送 | [worker 启用](../deploy/README.md#推荐与应用内通知-worker)、[本地提醒限制](../frontend/src/platform/NOTIFICATIONS.md) |
-| Agent 混合检索 | 课程机已安装固定版本 Qwen，仅 `73-hybrid-retrieval` 启用；PR #119 已验证当前入库资料全量向量化、增量 worker 和带引用回答。真实 PostgreSQL/RAG 专项在无部署凭证的 GitHub Runner 执行，通过后才发起课程机构建；逐提交的发布结果及未完成验收见 PR/Actions | [服务器验收与剩余项](https://github.com/TomoriKaho/Livelife/pull/119)、[RAG 部署与回退](../deploy/README.md#rag-模型与分支索引部署)、[检查分工](../deploy/BUILDING.md) |
+| Agent 混合检索 | 课程机已为 `73-hybrid-retrieval` 和 `agent-citation-cards` 启用固定版本 Qwen。后者在 #159 预览通过全量索引、真实模型编码和 pgvector 查询检查。PR #119 已验证当前入库资料全量向量化、增量 worker 和带引用回答。真实 PostgreSQL/RAG 专项在无部署凭证的 GitHub Runner 执行，通过后才发起课程机构建；逐提交的发布结果及未完成验收见 PR/Actions | [服务器验收与剩余项](https://github.com/TomoriKaho/Livelife/pull/119)、[#159 分支预览](https://github.com/TomoriKaho/Livelife/pull/159)、[RAG 部署与回退](../deploy/README.md#rag-模型与分支索引部署)、[检查分工](../deploy/BUILDING.md) |
 | 正式发布与 iOS | 正式发布工作流和 iOS 工程尚未提供 | [正式发布约定](#客户端模式与后续正式发布约定) |
 
 上述证据覆盖后端、网页及测试包发布，不代表完整成员验收。Android main 首次自动发布、完整关闭/重开清理和最新 APK 返回键真机回归仍需核对，历史证据见[验证记录索引](#验证记录索引)。业务接口、数据库及登录的范围由[架构说明](architecture.md)维护。
