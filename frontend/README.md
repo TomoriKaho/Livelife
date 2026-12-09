@@ -7,6 +7,7 @@
 - [构建、预览与检查](#构建预览与检查)
 - [内部调试工具与构建模式](#内部调试工具与构建模式)
 - [手绘 UI 渲染](src/plugins/README.md)与[静态装饰资源](src/assets/sketch/README.md)
+- [界面风格切换](src/pages/more/README.md#界面风格切换)：默认彩铅、设备级燕园像素与回归步骤。
 - [Android 开发与测试](android/README.md)
 
 ## 运行环境与安装

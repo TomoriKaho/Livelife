@@ -3,6 +3,7 @@ import App from './App.vue';
 import router from './router';
 import { createSketchPlugin } from './plugins/sketch.js';
 import './styles.css';
+import { restoreAppearance } from './themes/appearance';
 import { Capacitor } from '@capacitor/core';
 import { loadAndroidConfig } from './platform/android-config';
 import { setupAndroidNavigation } from './platform/android-navigation';
@@ -29,7 +30,7 @@ function finishStartupSplash() {
 async function startApp() {
   await configReady;
   await restoreSession();
-  document.documentElement.dataset.sketchTheme ||= 'default';
+  await restoreAppearance();
   const app = createApp(App).use(router).use(createSketchPlugin());
   app.mount('#app');
   void setupAndroidNavigation(router);

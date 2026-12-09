@@ -27,11 +27,21 @@ import { isWithinCampusLocationRange, normalizeHeading, orientationHeading, orie
 import { currentLocation, locationTrackingState, refreshCurrentLocation, restartLocationTracking } from '../platform/location-tracker';
 import { watchAndroidDeviceHeading } from '../platform/device-heading';
 import { profileFor } from './map/model-profiles.mjs';
+import { appearance } from '../themes/appearance';
+const PixelPlan = defineAsyncComponent(async () => {
+  try { return (await import('../themes/pixel/map/PixelPlan.vue')).default; }
+  catch { return (await import('./map/CampusPlan.vue')).default; }
+});
+const cutawayUnavailable = ref(false);
+const PixelCutaway = defineAsyncComponent(async () => {
+  try { return (await import('../themes/pixel/floors/BuildingCutaway.vue')).default; }
+  catch { cutawayUnavailable.value = true; return { render: () => null }; }
+});
 const CampusScene = defineAsyncComponent(() => import('./map/CampusScene.vue'));
 const CampusPlan = defineAsyncComponent(() => import('./map/CampusPlan.vue'));
 const route = useRoute(), focusPoint = ref(null), routedActivity = ref(null);
 const restoredBrowse = mapBrowseContext.take(window.history.state?.position);
-const mode = ref('3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
+const mode = ref(appearance.value === 'pixel' ? '2d' : '3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
 const selectedRoom = ref(null);
 watch([selected, floor], () => { selectedRoom.value = null; }, { flush: 'sync' });
 function selectFloor(value) { floor.value = value; selectedRoom.value = null; }
@@ -57,6 +67,7 @@ function onDrawerLayout({ occlusionHeight, expandedHeight }) {
   drawerExpandedHeight.value = expandedHeight;
 }
 const planView = ref(null), sceneView = ref(null);
+watch(appearance, () => { if (mode.value === '2d') planView.value = scene.value?.getView() || planView.value; }, { flush: 'sync' });
 let drawerBeforeSelection = null, latestOrientation = null, latestNativeHeading = null, latestWebSensorHeading = null, deviceHeadingFrame = 0;
 let stopNativeHeading = null, headingListenerGeneration = 0;
 let centerAfterNextLocation = false;
@@ -423,7 +434,7 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
     <div class="map-rule" aria-hidden="true"></div>
     <div class="map-stage" :class="{ 'building-focus': selected, 'plan-mode': mode === '2d' }" :style="{ '--drawer-occlusion': `${drawerOcclusion}px` }">
         <CampusScene v-if="mode === '3d'" ref="scene" :starting-view="sceneView" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
-        <CampusPlan v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
+        <component :is="appearance === 'pixel' ? PixelPlan : CampusPlan" v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
         <span v-if="mode === '3d'" class="campus-caption">北京大学 · 燕园</span><p v-if="locationHint" class="location-note" role="status">{{ locationHint }}</p>
         <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
       <OsmAttribution v-if="mapAttributionVisible" class="map-attribution" />
@@ -516,6 +527,8 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
           <p v-else-if="!currentLiveActivities.length" class="live-status">暂无可确认属于这栋建筑的活动。</p>
         </section>
         <p v-if="currentBuilding.scenic" class="landmark-note">未名湖东南的十三重密檐塔。{{ mode === '2d' ? '俯视图展示塔顶与湖岸位置，切换 3D 可环绕查看塔身。' : '保留完整外观，拖动地图可环绕查看塔身与湖岸。' }}<small>外观为实景特征的简化建模 · 此地标暂无示例楼层活动</small></p>
+        <PixelCutaway v-if="appearance === 'pixel' && currentBuilding.id === '240825557'" :floor="floor" :room="selectedRoom" @floor="selectFloor" />
+        <p v-if="appearance === 'pixel' && currentBuilding.id === '240825557' && cutawayUnavailable" role="status">像素楼板未能加载，仍可使用下方楼层和教室资料。</p>
         <IndoorExplorer v-if="!currentBuilding.scenic" :building="currentBuilding" :floor="floor" :selected-room="selectedRoom" :activities="matchedActivities"
           @floor="selectFloor" @building="select" @update:selected-room="selectRoom" @activity="openLiveActivity" />
       </template>
