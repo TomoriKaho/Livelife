@@ -15,7 +15,13 @@ interface AuthSession {
   user: AuthUser;
 }
 
-export const authState = reactive<{ user: AuthUser | null; revision: number }>({ user: null, revision: 0 });
+export type SessionPhase = 'anonymous' | 'verifying' | 'ready' | 'retryable';
+
+export const authState = reactive<{ user: AuthUser | null; revision: number; phase: SessionPhase }>({
+  user: null,
+  revision: 0,
+  phase: 'anonymous',
+});
 
 const sessionListeners = new Set<() => void>();
 export function onAuthSessionChange(listener: () => void): () => void {
@@ -28,6 +34,7 @@ function invalidateIdentity(): void {
   sessionStorage.removeItem('livelife.agent.session.v2');
   sessionStorage.removeItem('livelife.agent.session.v3');
   authState.user = null;
+  authState.phase = 'anonymous';
   authState.revision += 1;
   for (const listener of sessionListeners) listener();
 }
@@ -77,6 +84,7 @@ function readToken(): string | null {
 function saveSession(data: AuthSession, remember: boolean): void {
   writeAuthToken(data.access_token, remember);
   authState.user = data.user;
+  authState.phase = 'ready';
 }
 
 export function clearSession(): void {
@@ -91,12 +99,23 @@ export class AuthRateLimitError extends Error {
   }
 }
 
+let pendingRestore: Promise<AuthUser | null> | null = null;
+
+/** 正在确认或上次确认失败时，不发出其它账户请求，也不清除令牌。 */
+export async function holdUntilConfirmed(): Promise<void> {
+  if (authState.phase === 'verifying' && pendingRestore) await pendingRestore;
+  if (authState.phase === 'retryable' || authState.phase === 'verifying') {
+    throw new Error('登录状态尚未确认，请重试。');
+  }
+}
+
 async function request<T>(
   path: string,
   body?: unknown,
   authenticated = false,
   method?: 'GET' | 'POST' | 'DELETE',
 ): Promise<T> {
+  if (authenticated && path !== '/auth/me') await holdUntilConfirmed();
   const token = authenticated ? readToken() : null;
   const revision = authState.revision;
   await checkAndroidStatus();
@@ -182,20 +201,37 @@ export async function login(email: string, password: string, remember: boolean):
   return data.user;
 }
 
-export async function restoreSession(): Promise<AuthUser | null> {
+async function restoreOnce(): Promise<AuthUser | null> {
   const token = readToken();
   const revision = authState.revision;
-  if (!token) return null;
+  if (!token) {
+    authState.phase = 'anonymous';
+    return null;
+  }
+  authState.phase = 'verifying';
   try {
     const user = await request<AuthUser>('/auth/me', undefined, true);
     if (token !== readToken() || revision !== authState.revision) return null;
     authState.user = user;
+    authState.phase = 'ready';
     return user;
   } catch {
     // request() clears only a confirmed 401. Network/configuration/5xx failures
     // must retain the credential so the page can retry restoring this session.
+    if (token === readToken() && revision === authState.revision) {
+      authState.phase = readToken() ? 'retryable' : 'anonymous';
+    }
     return null;
   }
+}
+
+export function restoreSession(): Promise<AuthUser | null> {
+  if (pendingRestore) return pendingRestore;
+  const run = restoreOnce().finally(() => {
+    if (pendingRestore === run) pendingRestore = null;
+  });
+  pendingRestore = run;
+  return run;
 }
 
 export async function logout(): Promise<void> {

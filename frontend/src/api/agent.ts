@@ -67,6 +67,9 @@ onAuthSessionChange(() => {
 });
 
 function identity() {
+  if (authState.phase === 'verifying' || authState.phase === 'retryable') {
+    throw new Error('session_unconfirmed');
+  }
   const token = readAuthToken();
   if (!token) throw new Error('authentication_required');
   return { token, revision: authState.revision };

@@ -28,14 +28,15 @@ function finishStartupSplash() {
 
 async function startApp() {
   await configReady;
-  await restoreSession();
   document.documentElement.dataset.sketchTheme ||= 'default';
   const app = createApp(App).use(router).use(createSketchPlugin());
+  const restoring = restoreSession();
   app.mount('#app');
   void setupAndroidNavigation(router);
   await router.isReady();
   await nextTick();
   requestAnimationFrame(() => requestAnimationFrame(finishStartupSplash));
+  void restoring;
 }
 
 void startApp().catch(() => {

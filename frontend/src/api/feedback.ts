@@ -1,4 +1,4 @@
-import { authState, clearSession, readAuthToken } from './auth';
+import { authState, clearSession, holdUntilConfirmed, readAuthToken } from './auth';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
 import { getApiBaseUrl } from '../platform/web';
@@ -9,6 +9,7 @@ export interface FeedbackSubmission { client_request_id: string; content: string
 export async function submitFeedback(payload: FeedbackSubmission): Promise<FeedbackReceipt> {
   const token = readAuthToken(), revision = authState.revision;
   if (!token) throw new Error('请先登录后提交反馈。');
+  await holdUntilConfirmed();
   const assertIdentity = () => {
     if (token !== readAuthToken() || revision !== authState.revision) throw new Error('登录状态已变更，请重试。');
   };

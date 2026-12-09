@@ -165,7 +165,7 @@ npm run preview
 
 需要更新启动图片时，在 `frontend/` 执行 `cwebp -q 90 -m 6 -resize 600 600 src/pictures/logo4-main-ui-palette-v2.png -o src/assets/splash-logo.webp`，再把同一文件复制为 `android/app/src/main/res/drawable-nodpi/startup_logo.webp`，并检查遮罩及 320–430px 的显示。普通构建由 Vite 将已提交的 WebP 输出为 `assets/splash-logo-<hash>.webp` 并改写 HTML 地址；不要放回 public 根目录，否则网页发布器会拒绝该图片。构建钩子会检查图片路径与实际文件，回归执行 `node --test scripts/startup-build.test.mjs`，不要求安装 `cwebp`。
 
-入口在运行配置、会话恢复、Vue 挂载和首次路由准备完成并绘制后移除开屏层；不会为播放完整动画增加固定等待。页面启动超过 15 秒或初始化异常会显示“重新加载”，Logo 图片加载失败也不阻止页面启动。系统开启“减少动态效果”时显示静态 Logo 和完整省略号。已在内存中的应用从后台返回不重新执行网页入口。
+入口在运行配置、Vue 挂载和首次路由准备完成并绘制后移除开屏层。会话恢复在后台进行，不挡住地图和日历。不会为播放完整动画增加固定等待。页面启动超过 15 秒或初始化异常会显示“重新加载”，Logo 图片加载失败也不阻止页面启动。系统开启“减少动态效果”时显示静态 Logo 和完整省略号。已在内存中的应用从后台返回不重新执行网页入口。
 
 若一直停在开屏，先看“重新加载”是否出现，再检查浏览器控制台、`splash-logo.webp` 请求、运行配置及会话请求。网页预览检查初次加载、缓存后刷新、无网络和减少动态效果；Android 原生启动衔接及真机记录见 [Android 启动配置](android/README.md#开屏与原生启动配置)。
 

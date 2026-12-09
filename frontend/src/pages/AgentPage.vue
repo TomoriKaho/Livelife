@@ -8,7 +8,7 @@ export const pageMeta = {
 
 <script setup>
 import { useRouter } from 'vue-router';
-import { authState } from '../api/auth';
+import { authState, restoreSession } from '../api/auth';
 import { registerBackHandler } from '../platform/android-navigation';
 import { sessionShuffle } from '../data/session-style';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
@@ -31,7 +31,7 @@ const nextBefore = ref(null), conversationError = ref(''), wantedSessionId = ref
 let selectionGeneration = 0, historyGeneration = 0;
 const historyOpen = ref(false), drawer = ref(null), historyTrigger = ref(null), mounted = ref(false);
 const composer = ref(null), draft = ref(''), notice = ref('');
-const ready = computed(() => !conversationError.value && Boolean(draft.value.trim()) && !sending.value && !loading.value);
+const ready = computed(() => authState.phase === 'ready' && !conversationError.value && Boolean(draft.value.trim()) && !sending.value && !loading.value);
 const conversation = ref(null), quotaPanel = ref(null);
 const composerPanel = ref(null), expanded = ref(false), longDraft = ref(false);
 const panelBottom = ref(86), panelTop = ref(0), panelInset = ref(17), reservedHeight = ref(140);
@@ -134,7 +134,7 @@ async function copy(message) {
   } catch { notify('复制失败，请长按消息复制'); }
 }
 async function send(retryTarget = null) {
-  if (sending.value || loading.value || conversationError.value) return;
+  if (authState.phase !== 'ready' || sending.value || loading.value || conversationError.value) return;
   const isRetry = Boolean(retryTarget?.userMessage && retryTarget?.assistantMessage);
   const text = (isRetry ? retryTarget.userMessage.text : draft.value).trim();
   if (!text) return;
@@ -278,6 +278,11 @@ async function rate(message, value) {
   } catch { notify('暂时无法保存反馈，请稍后再试。'); }
 }
 async function refreshHistory(append = false) {
+  if (authState.phase !== 'ready') {
+    historyLoading.value = false;
+    historyError.value = '登录状态尚未确认，请先重试。';
+    return;
+  }
   const generation = ++historyGeneration, revision = authState.revision;
   historyLoading.value = true; historyError.value = '';
   try {
@@ -371,8 +376,11 @@ watch(() => authState.revision, () => {
   historyOpen.value = false; sending.value = false; notice.value = '';
   if (mounted.value) router.replace('/onboarding');
 }, { flush: 'sync' });
+async function retryRestore() {
+  if (await restoreSession()) void loadConversation(wantedSessionId.value);
+}
 onMounted(async () => {
-  void loadConversation();
+  if (authState.phase === 'ready') void loadConversation();
   restingViewportHeight = viewportHeight(); mounted.value = true;
   document.addEventListener('keydown', keydown);
   window.addEventListener('resize', queueLayout); window.addEventListener('scroll', queueLayout, { passive: true });
@@ -409,9 +417,10 @@ onBeforeUnmount(removeNativeBack);
     </header>
 
     <ElasticList ref="conversation" class="conversation" role="region" aria-label="当前对话" @scroll-state="updateConversationFollowing">
-      <p v-if="conversationError" role="alert">{{ conversationError }}<button @click="loadConversation(wantedSessionId)">重新加载对话</button></p><button v-if="nextBefore" :disabled="loading" @click="olderMessages">加载较早消息</button><button v-if="messages.some(m => m.status === 'pending') && !sending" @click="loadConversation(session?.session_id)">刷新对话状态</button>
-      <p v-if="loading" class="conversation-date">正在连接 LiLi…</p>
-      <p v-else-if="!messages.length" class="conversation-date">校园里的事情，可以问问 LiLi</p>
+      <p v-if="authState.phase === 'retryable'" class="session-retry" role="alert">暂时无法确认登录状态，对话还不能开始。<button type="button" @click="retryRestore">重试</button></p>
+      <p v-if="authState.phase !== 'retryable' && conversationError" role="alert">{{ conversationError }}<button @click="loadConversation(wantedSessionId)">重新加载对话</button></p><button v-if="authState.phase === 'ready' && nextBefore" :disabled="loading" @click="olderMessages">加载较早消息</button><button v-if="authState.phase === 'ready' && messages.some(m => m.status === 'pending') && !sending" @click="loadConversation(session?.session_id)">刷新对话状态</button>
+      <p v-if="authState.phase !== 'retryable' && loading" class="conversation-date">正在连接 LiLi…</p>
+      <p v-else-if="authState.phase !== 'retryable' && !messages.length" class="conversation-date">校园里的事情，可以问问 LiLi</p>
       <article v-for="message in messages" :key="message.id" class="message" :class="`message-${message.role}`" :aria-label="message.role === 'user' ? '你的消息' : 'LiLi 的消息'">
         <div class="message-avatar" aria-hidden="true"><LiLiAvatar v-if="message.role === 'agent'" /><UserPlaneAvatar v-else /></div>
         <div class="message-content">
@@ -464,6 +473,8 @@ onBeforeUnmount(removeNativeBack);
 .history-button { display: grid; place-items: center; width: 44px; height: 44px; padding: 8px; flex: none; background: transparent; }
 .heading-title { display: flex; align-items: center; flex: 1; min-width: 0; height: 44px; }.heading-title h1 { margin: 0; line-height: 1; font-size: 28px; display: flex; align-items: baseline; gap: 10px; }.heading-title h1 span { font-size: 13px; letter-spacing: 0; -webkit-text-stroke: 0; color: var(--muted); }
 .conversation { flex: 1; min-height: 0; padding: 0 2px; outline-offset: -3px; }
+.session-retry { margin: 12px 8px; color: var(--ink); font-size: 14px; line-height: 1.7; letter-spacing: 0; text-align: center; }
+.session-retry button { display: inline-block; min-height: 44px; margin-top: 8px; padding: 8px 12px; border: 0; background: transparent; color: var(--ink); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 .conversation :deep(.elastic-list-content) { padding-bottom: 18px; }
 .conversation,.attachments,.history-list,.edit-message { scrollbar-width: none; -ms-overflow-style: none; }
 .conversation::-webkit-scrollbar,.attachments::-webkit-scrollbar,.history-list::-webkit-scrollbar,.edit-message::-webkit-scrollbar { display: none; width: 0; height: 0; }

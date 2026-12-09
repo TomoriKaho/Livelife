@@ -1,4 +1,4 @@
-import { restoreSession } from '../api/auth';
+import { readAuthToken, restoreSession } from '../api/auth';
 import type { RouteRecordRaw } from 'vue-router';
 import type { DefineComponent } from 'vue';
 import { createRouter, createWebHashHistory } from 'vue-router';
@@ -41,6 +41,10 @@ const router = createRouter({
 });
 // The server remains the authorization boundary; this avoids a dead composer.
 router.beforeEach(async to => {
-  if (to.name === 'agent' && !await restoreSession()) return { name: 'onboarding' };
+  if (to.name !== 'agent') return;
+  if (await restoreSession()) return;
+  // A stored token that could not be checked is not a logout.
+  if (readAuthToken()) return;
+  return { name: 'onboarding' };
 });
 export default router;

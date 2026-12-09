@@ -14,7 +14,7 @@ function setup(fetch, check = async () => {}) {
   const exports = {};
   vm.runInNewContext(code, { exports, AbortController, setTimeout, clearTimeout, fetch,
     require(name) {
-      if (name === './auth') return { authState, readAuthToken: () => state.token, clearSession: () => { state.cleared++; state.token = null; state.revision++; } };
+      if (name === './auth') return { authState, readAuthToken: () => state.token, holdUntilConfirmed: async () => {}, clearSession: () => { state.cleared++; state.token = null; state.revision++; } };
       if (name === '../platform/android-config') return { checkAndroidStatus: check };
       if (name === '../platform/web') return { getApiBaseUrl: () => 'http://isolated.invalid' };
       if (name === '../platform/runtime-config') return { previewState: { enabled: false } };
