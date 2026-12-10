@@ -1,0 +1,85 @@
+/* Cards using v-sketch already have a nine-slice frame. Plain panels use
+   that same asset directly, so the frame also works on native scrollers. */
+:root[data-sketch-theme='pixel'] {
+  --card-paper: radial-gradient(#be975227 .7px, transparent .9px) 0 0 / 5px 5px, #fff4d8;
+  --card-trim: #dfbb81;
+}
+:root[data-sketch-theme='pixel'] :is(article.sketch, .place-card, .event-card, .interest-card,
+    .choice-card, .agent-bubble, .theme-option) > .sketch-decoration[data-color='']::before {
+  background: var(--card-paper);
+  box-shadow: inset 0 0 0 2px var(--card-trim);
+}
+:root[data-sketch-theme='pixel'] .sketch-cast[data-cast='blue'] { --card-trim: #97bec9; }
+:root[data-sketch-theme='pixel'] .sketch-cast[data-cast='pink'] { --card-trim: #dda28c; }
+:root[data-sketch-theme='pixel'] :is(.recommend-card, .sketch-cast[data-cast='mint']) { --card-trim: #a1b883; }
+:root[data-sketch-theme='pixel'] .sketch-cast[data-cast='lavender'] { --card-trim: #c3acc5; }
+:root[data-sketch-theme='pixel'] :is(article.sketch, .place-card, .event-card, .interest-card,
+    .choice-card, .agent-bubble) > .sketch-decoration::after {
+  border-image-width: min(11px, 48cqh, 48cqw);
+}
+
+:root[data-sketch-theme='pixel'] :is(
+  :where(.interests-page) > .filters, :where(.interests-page) > section, .query-filters, .live-building,
+  .indoor-plan-scroll, .indoor-sources, .indoor-activity, .live-building-item,
+  .activity-intro, .profile-header, .settings-menu, .feedback-history-entry,
+  .change-record, .empty-favorites, .citation-link, .conversation-menu
+) {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 6px solid transparent;
+  border-image: var(--sketch-asset-outline) 8 / 9px stretch;
+  border-radius: 0;
+  background: var(--card-paper);
+  background-clip: padding-box;
+  color: var(--ink);
+}
+:root[data-sketch-theme='pixel'] :is(.interests-page > .filters, .interests-page > section,
+    .query-filters, .live-building, .indoor-sources, .change-record, .empty-favorites,
+    .activity-intro, .profile-header, .settings-menu) {
+  padding: 10px clamp(8px, 3vw, 14px);
+}
+:root[data-sketch-theme='pixel'] .interests-page > section { overflow-wrap: anywhere; }
+:root[data-sketch-theme='pixel'] .interests-page .filters > label { margin: 2px 0; }
+:root[data-sketch-theme='pixel'] .interests-page :is(input, select) {
+  max-width: 100%; border: 2px solid #977651; border-radius: 0;
+  background: #fffbec; box-shadow: inset 2px 2px #ebd9b2;
+}
+:root[data-sketch-theme='pixel'] :is(.interests-page .views button,
+    .interests-page .action:not(.sketch), .indoor-floors button, .room-options button,
+    .reset-room) {
+  border: 2px solid #805e40; border-radius: 0; color: var(--ink);
+  background: #fff1d0; box-shadow: inset 1px 1px #fffaf0, 1px 2px #c3a072;
+}
+:root[data-sketch-theme='pixel'] :is(.interests-page .views button[aria-selected='true'],
+    .indoor-floors button[aria-selected='true'], .room-options button[aria-pressed='true']) {
+  background: #c4ddb4; border-color: #446345; box-shadow: inset 0 -3px #8eaf7e;
+  color: #263e2d; text-decoration: none; font-weight: 700;
+}
+:root[data-sketch-theme='pixel'] .feed-card .tags span {
+  border: 1px solid #a98350; border-radius: 0; background: #f5dfac;
+}
+:root[data-sketch-theme='pixel'] :is(.feed-card, .recommend-card) h3 { font-weight: 700; }
+:root[data-sketch-theme='pixel'] :is(.feed-card > .source:first-of-type, .recommend-card > small:first-of-type) {
+  display: inline-block; max-width: 100%; margin: 0; padding: 3px 8px;
+  border-left: 3px solid #556f47; background-color: #dce9c0; color: #384c30;
+}
+:root[data-sketch-theme='pixel'] .feed-card > .source:first-of-type {
+  border-color: #527685; background-color: #d5e9e7; color: #354e53;
+}
+
+/* Only paint the plan. Room polygons, labels, tab stops and hit targets
+   continue to come from the registered indoor layout. */
+:root[data-sketch-theme='pixel'] .indoor-plan-scroll {
+  background: repeating-linear-gradient(0deg, transparent 0 11px, #ab85551a 11px 12px),
+    repeating-linear-gradient(90deg, transparent 0 11px, #ab85551a 11px 12px), #fff4d8;
+  background-clip: padding-box;
+}
+:root[data-sketch-theme='pixel'] .indoor-plan { background: transparent; border-radius: 0; }
+:root[data-sketch-theme='pixel'] .indoor-plan g[role='button'] polygon {
+  fill: #edc27e; stroke: #7c5738; stroke-linejoin: miter; shape-rendering: crispEdges;
+}
+:root[data-sketch-theme='pixel'] .indoor-plan g.occupied polygon { fill: #aed7dd; }
+:root[data-sketch-theme='pixel'] .indoor-plan g:is(.chosen, :focus-visible) polygon {
+  fill: #92c99b; stroke: #335c43; stroke-width: 5;
+}
+:root[data-sketch-theme='pixel'] .indoor-plan text { fill: #392c20; }

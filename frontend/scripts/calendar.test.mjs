@@ -94,6 +94,21 @@ test('a transient failure on a later calendar page retries that offset and keeps
   assert.deepEqual(result, [first, second]);
 });
 
+test('a timed-out page can settle late without replacing the successful retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const attempts = [];
+  const result = loadCalendarPages((offset, signal) => new Promise(resolve => {
+    attempts.push({ offset, signal, resolve });
+  }), new AbortController().signal);
+  t.mock.timers.tick(15_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempts.map(request => request.offset), [0, 0]);
+  assert.equal(attempts[0].signal.aborted, true);
+  attempts[0].resolve({ items: ['stale'], next_offset: null });
+  attempts[1].resolve({ items: [], next_offset: null });
+  assert.deepEqual(await result, []);
+});
+
 test('exhausted page timeouts end the load; navigating away cancels without retry', async () => {
   const aborted = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   let attempts = 0;

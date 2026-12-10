@@ -9,6 +9,7 @@ export const pageMeta = {
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRefs, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { browsingCampus } from '../data/campus';
 import { registerBackHandler } from '../platform/android-navigation';
 import { locationEnabled, locationTrackingState, setLocationEnabled, restartLocationTracking } from '../platform/location-tracker';
 import { createProfileEditor, avatarOptions } from '../state/profile-editor';
@@ -27,6 +28,8 @@ import PreferenceSwitch from './more/PreferenceSwitch.vue';
 import { initialProfile, menuItems, titles } from './more/demo.js';
 import { authState, restoreSession, changePassword, clearSession, deleteAccount, logout as logoutAccount } from '../api/auth';
 import { accountPane, accountPanes } from '../api/auth-return';
+import AppearancePicker from '../themes/AppearancePicker.vue';
+import { appearance, appearanceNames } from '../themes/appearance';
 
 const showInternalTools = import.meta.env.VITE_INTERNAL_TOOLS === 'true';
 const HelloConnectionTest = showInternalTools
@@ -84,7 +87,7 @@ async function requestLogin(paneId = 'home') {
     if (mounted && route.path === '/more') await router.push({ path: '/onboarding', query: { returnTo } });
   } finally { guiding = false; }
 }
-const panelFromQuery = value => value === 'help' ? 'help' : accountPane(value);
+const panelFromQuery = value => value === 'help' || value === 'appearance' ? value : accountPane(value);
 function restorePane() {
   const target = panelFromQuery(route.query.pane);
   if (!target || target === pane.value) return;
@@ -268,7 +271,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
       <button v-sketch class="favorites-entry sketch pencil-fill" data-pencil="yellow" type="button" @click="open('favorites')"><MoreIcon name="heart" /><span><strong>收藏列表</strong><small>{{ favoritesSummary }}</small></span><MoreIcon class="row-chevron" name="chevron" /></button>
       <RouterLink class="feedback-history-entry" to="/feedback">我的反馈 · 查看历史与处理进度 →</RouterLink>
       <section class="settings-menu" aria-label="个人设置">
-        <button v-for="item in menuItems" :key="item.id" class="menu-row" type="button" @click="open(item.id)"><span v-sketch class="menu-icon sketch" :data-pencil="item.color"><MoreIcon :name="item.icon" /></span><span class="menu-copy"><strong>{{ item.label }}</strong><small>{{ item.note }}</small></span><MoreIcon class="row-chevron" name="chevron" /><svg class="row-divider" viewBox="0 0 360 6" preserveAspectRatio="none" aria-hidden="true"><path d="M4 3 Q85 2 174 3 T356 3" /></svg></button>
+        <button v-for="item in menuItems" :key="item.id" class="menu-row" type="button" @click="open(item.id)"><span v-sketch class="menu-icon sketch" :data-pencil="item.color"><MoreIcon :name="item.icon" /></span><span class="menu-copy"><strong>{{ item.label }}</strong><small>{{ item.id === 'appearance' ? appearanceNames[appearance] : item.note }}</small></span><MoreIcon class="row-chevron" name="chevron" /><svg class="row-divider" viewBox="0 0 360 6" preserveAspectRatio="none" aria-hidden="true"><path d="M4 3 Q85 2 174 3 T356 3" /></svg></button>
       </section>
     </template>
     <template v-else>
@@ -295,7 +298,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         <div class="switch-row"><span><strong>使用定位发现附近活动</strong><small>开启后用于附近查询及智能助手；仍需系统授权</small></span><PreferenceSwitch :model-value="locationEnabled" label="使用定位发现附近活动" @update:model-value="setLocationEnabled" /></div>
         <p class="small-note" role="status">{{ locationStatus }}</p>
         <button v-if="locationEnabled && !['locating', 'located'].includes(locationTrackingState)" type="button" @click="restartLocationTracking">重试定位</button>
-        <p class="small-note">当前校区：北京大学燕园校区</p>
+        <p class="small-note">当前校区：{{ browsingCampus.name }}</p>
         <h2 class="field-heading spaced-heading">推荐数据偏好</h2><p class="small-note">你来决定，推荐可以参考哪些信息。</p>
         <button type="button" @click="open('interests')">修改身份、兴趣和推荐使用偏好</button>
         <template v-if="authState.user">
@@ -322,11 +325,7 @@ onBeforeUnmount(() => { clearTimeout(noticeTimer); });
         </form>
         </template>
       </section>
-      <section v-else-if="pane === 'appearance'" aria-label="界面风格选择">
-        <p class="pane-lede">用喜欢的颜色，打开校园生活。</p>
-        <div v-sketch class="style-preview sketch" data-pencil="yellow"><div v-sketch class="mini-ui sketch" aria-hidden="true"><div v-sketch class="mini-header sketch" data-pencil="blue"></div><div class="mini-tags"><i v-sketch class="sketch" data-pencil="mint"></i><i v-sketch class="sketch" data-pencil="pink"></i></div><div v-sketch class="mini-nav sketch" data-pencil="yellow"></div></div><div><h2>彩铅手绘</h2><p>黑铅勾线 · 彩铅平涂 · 小赖字体</p><span class="current-style"><MoreIcon name="check" />正在使用</span></div></div>
-        <button v-sketch class="future-style sketch" type="button" disabled><MoreIcon name="palette" /><span>更多界面风格<small>正在准备中</small></span></button>
-      </section>
+      <AppearancePicker v-else-if="pane === 'appearance'" />
       <section v-else-if="pane === 'help'" aria-label="帮助与反馈">
         <h2 class="field-heading">一点小帮助</h2>
         <details class="help-question"><summary>想换一换推荐的活动？</summary><p>从兴趣小档案调整标签，也可以在兴趣小档案的最后选择“多些新发现”。</p></details>

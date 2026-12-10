@@ -119,6 +119,8 @@ Actions 的 Artifacts 保存日志及版本/校验记录，Android APK 从独立
 
 安装、覆盖升级、本地调试和手动选择前后端见[Android 工程教程](../frontend/android/README.md)。构建、签名和配置维护见[分发工具](../deploy/ANDROID.md)。验收先核对手机中实际安装的版本，再按以下清单操作。
 
+main 自动补包的双向完成顺序、旧回调、并发和纯后端提交由[分发控制回归](../deploy/tests/README.md#android-稳定入口补包)覆盖。线上验收另核对下载页的客户端 SHA 和 versionCode。
+
 ### 真机验收记录
 
 由另一名成员在 PR 评论中填写，未执行项目写“未测”，不要用网页或模拟器结果替代真机结果：
@@ -165,6 +167,7 @@ versionCode / APK SHA-256：
 | 分级楼层与教室资料 | [室内资料及验证](../frontend/src/pages/map/MODELING.md#分级室内资料)；`npm run test:indoor`，历史图与实地现状、图面坐标与地理精度分别核对 |
 | 用户反馈 | [前端提交与失败重试](../frontend/src/pages/more/README.md#用户反馈提交与验收)、[本人历史与进度](../frontend/src/pages/more/README.md#我的反馈历史与进度)、[后端维护与独立数据库测试](../backend/README.md#用户反馈维护)；真实联调与浏览器替身结果分别记录 |
 | 前台定位平台适配 | [平台定位说明](../frontend/src/platform/README.md#前台定位)；网页分别验证允许、拒绝、关闭位置服务/超时、路由切换后的位置更新与地图手动居中；Android 粗略位置及持续监听待实机验证 |
+| PR 预览打开、关闭和重开 | [生命周期控制回归](../deploy/tests/README.md#后端与网页环境回归)，合入 main 后另核对通知、控制运行和同一条 PR 评论 |
 | 部署、网关、队列和 SSH | [部署工具测试](../deploy/tests/README.md) |
 
 ## 历史验证证据

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import httpx
@@ -25,6 +26,7 @@ from app.services.agent.service import (
     close_session,
     create_session,
     finish_request,
+    get_quota,
 )
 
 
@@ -57,6 +59,7 @@ def headers(token="account-test-token", conversation=None):
 async def protected_requests(client, credential, conversation):
     auth = headers(credential, conversation)
     return [
+        await client.get("/agent/quota", headers=auth),
         await client.post("/agent/sessions", headers=auth),
         await client.get("/agent/sessions/current", headers=auth),
         await client.post(
@@ -113,7 +116,7 @@ async def test_all_agent_routes_require_real_current_account(tmp_path, monkeypat
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
             results = await protected_requests(client, credential, conversation["session_token"])
-        assert [r.status_code for r in results] == [expected] * 5
+        assert [r.status_code for r in results] == [expected] * 6
         assert calls == []
         with factory() as db:
             assert db.get(AgentSession, conversation["session_id"]).messages == []
@@ -136,8 +139,7 @@ async def test_ownership_legacy_and_legitimate_flow(tmp_path, monkeypatch):
             conversation = created.json()["session_token"]
             own = headers(conversation=conversation)
             forbidden = await protected_requests(client, other_token, conversation)
-            assert forbidden[0].status_code == 201
-            assert [r.status_code for r in forbidden[1:]] == [401] * 4
+            assert [r.status_code for r in forbidden] == [200, 201, 401, 401, 401, 401]
             assert (await client.get("/agent/sessions/current", headers=own)).json()[
                 "messages"
             ] == []
@@ -617,8 +619,62 @@ def test_postgres_concurrent_sessions_share_one_active_budget(request, tmp_path)
                 usage = db.get(AgentUserUsage, ACCOUNT_ID)
                 assert usage.request_count == 1
                 assert usage.tokens_reserved > 0
+                snapshot = get_quota(factory, config, user_id=ACCOUNT_ID)
+                assert snapshot["reserved"] == usage.tokens_reserved
+                assert snapshot["remaining"] == config.daily_token_quota - usage.tokens_reserved
         finally:
             engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_idle_model_stream_sends_keepalives_until_its_first_delta(tmp_path, monkeypatch):
+    app, database = make_api_app(tmp_path, monkeypatch, model=True)
+    release_model = asyncio.Event()
+    calls = 0
+    heartbeats = 0
+
+    async def slow_completion(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await release_model.wait()
+        yield "最终回答", None
+
+    # Observe actual response chunks before httpx buffers them into a finished response.
+    async def observed_app(scope, receive, send):
+        async def observe(message):
+            nonlocal heartbeats
+            await send(message)
+            if message.get("body") == b": keep-alive\n\n":
+                heartbeats += 1
+                if heartbeats == 2:
+                    release_model.set()
+
+        await app(scope, receive, observe)
+
+    monkeypatch.setattr("app.api.agent.router.SSE_HEARTBEAT_SECONDS", 0.1)
+    monkeypatch.setattr("app.api.agent.router.stream_completion", slow_completion)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=observed_app), base_url="http://test"
+        ) as client:
+            sid = (await client.post("/agent/sessions", headers=headers())).json()["session_id"]
+            async with asyncio.timeout(8):
+                response = await client.post(
+                    f"/agent/sessions/{sid}/messages/stream",
+                    headers=headers(),
+                    json={"content": "hello", "client_request_id": str(uuid4())},
+                )
+            assert response.status_code == 200
+            assert calls == 1 and heartbeats == 2
+            assert response.text.index(": keep-alive") < response.text.index("event: delta")
+            assert "event: done" in response.text
+            messages = (await client.get(f"/agent/sessions/{sid}", headers=headers())).json()[
+                "messages"
+            ]
+            assert len(messages) == 2
+            assert messages[1]["status"] == "completed" and messages[1]["content"] == "最终回答"
+    finally:
+        database.close()
 
 
 @pytest.mark.anyio
@@ -815,5 +871,124 @@ async def test_stalled_downstream_does_not_hold_model_past_deadline(tmp_path, mo
             assert db.get(AgentUserUsage, ACCOUNT_ID).active_request_id is None
         assert "model_timeout" in await anext(iterator)
         await iterator.aclose()
+    finally:
+        database.close()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["keyword", "hybrid"])
+@pytest.mark.parametrize(
+    ("code", "reset", "seconds"),
+    [
+        ("user_rate_limited", "2026-12-31T23:59:00+00:00", 2),
+        ("token_quota_exceeded", "2027-01-01T00:00:00+00:00", 62),
+        ("ip_rate_limited", "2027-01-01T00:00:00+00:00", 62),
+    ],
+)
+async def test_limit_response_matches_utc_window(tmp_path, monkeypatch, mode, code, reset, seconds):
+    now = datetime(2026, 12, 31, 23, 58, 58, 700000, tzinfo=UTC)
+
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+
+    app, database = make_api_app(tmp_path, monkeypatch, model=True)
+    monkeypatch.setattr("app.services.agent.service.datetime", clock)
+    monkeypatch.setenv("RETRIEVAL_MODE", mode)
+    monkeypatch.setenv("AGENT_RATE_REQUESTS_PER_WINDOW", "1")
+    monkeypatch.setenv("AGENT_IP_REQUESTS_PER_HOUR", "1" if code == "ip_rate_limited" else "30")
+    monkeypatch.setenv("AGENT_DAILY_TOKEN_QUOTA", "10000")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers()
+        ) as client:
+            created = await client.post("/agent/sessions")
+            assert created.status_code == 201
+            with database.session_factory() as db, db.begin():
+                db.add(
+                    AgentUserUsage(
+                        user_id=ACCOUNT_ID,
+                        usage_day=now.date(),
+                        tokens_used=10000 if code == "token_quota_exceeded" else 0,
+                        request_window_start=now.replace(second=0, microsecond=0),
+                        request_count=int(code == "user_rate_limited"),
+                    )
+                )
+            path = f"/agent/sessions/{created.json()['session_id']}/messages/stream"
+            result = await client.post(
+                path, json={"content": "hello", "client_request_id": str(uuid4())}
+            )
+            assert result.status_code == 429
+            assert result.json() == {"detail": {"code": code, "reset_at": reset}}
+            assert int(result.headers["Retry-After"]) == seconds
+            if code == "ip_rate_limited":
+                limited = await client.post("/agent/sessions")
+                assert limited.json() == result.json()
+                assert limited.headers["Retry-After"] == result.headers["Retry-After"]
+    finally:
+        database.close()
+
+
+@pytest.mark.anyio
+async def test_quota_is_one_read_only_owner_snapshot_across_utc_midnight(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = now
+    app, database = make_api_app(tmp_path, monkeypatch)
+    monkeypatch.setattr("app.services.agent.service.datetime", clock)
+    monkeypatch.setenv("AGENT_DAILY_TOKEN_QUOTA", "1000")
+    try:
+        factory = database.session_factory
+        other_id, other_token = add_account(factory)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers()
+        ) as client:
+            first = await client.get("/agent/quota")
+            assert first.status_code == 200
+            assert first.headers["cache-control"] == "no-store"
+            assert first.json() == {
+                "limit": 1000,
+                "used": 0,
+                "reserved": 0,
+                "remaining": 1000,
+                "reset_at": "2027-01-01T00:00:00Z",
+            }
+            with factory() as db, db.begin():
+                assert db.get(AgentUserUsage, ACCOUNT_ID) is None
+                db.add(
+                    AgentUserUsage(
+                        user_id=ACCOUNT_ID,
+                        usage_day=now.date(),
+                        request_window_start=now,
+                        tokens_used=950,
+                        tokens_reserved=75,
+                        active_request_id="live",
+                        active_request_expires_at=now + timedelta(minutes=2),
+                    )
+                )
+            assert (await client.get("/agent/quota")).json()["remaining"] == 0
+            other = await client.get(
+                f"/agent/quota?user_id={ACCOUNT_ID}", headers=headers(other_token)
+            )
+            assert other.json() == first.json()
+            for minutes in (1, 3):
+                clock.now.return_value = now + timedelta(minutes=minutes)
+                reads = await asyncio.gather(*(client.get("/agent/quota") for _ in range(3)))
+                for response in reads:
+                    assert response.json() == {
+                        "limit": 1000,
+                        "used": 0,
+                        "reserved": 75,
+                        "remaining": 925,
+                        "reset_at": "2027-01-02T00:00:00Z",
+                    }
+            with factory() as db:
+                usage = db.get(AgentUserUsage, ACCOUNT_ID)
+                assert (usage.tokens_used, usage.tokens_reserved, usage.usage_day) == (
+                    950,
+                    75,
+                    now.date(),
+                )
+                assert usage.active_request_id == "live"
+                assert db.get(AgentUserUsage, other_id) is None
     finally:
         database.close()

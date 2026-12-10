@@ -2,11 +2,29 @@ import { authState, readAuthToken, clearSession, onAuthSessionChange } from './a
 import { checkAndroidStatus } from '../platform/android-config';
 import { getApiBaseUrl } from '../platform/web';
 import { usableCurrentLocation } from '../platform/location-tracker';
+import { browsingCampus } from '../data/campus';
+import { readAgentHttpError } from './agent-error';
 import { readAgentEvents } from './agent-stream.mjs';
 
 const STORAGE_KEY = 'livelife.agent.session.v3';
 
+export interface AgentQuota {
+  limit: number;
+  used: number;
+  reserved: number;
+  remaining: number;
+  reset_at: string;
+}
+
+export interface AgentUsage {
+  input_tokens: number;
+  output_tokens: number;
+  estimated: boolean;
+}
+
 export interface AgentCitation {
+  resource_type?: 'activity' | 'article' | 'unknown';
+  map_building_id?: string | null;
   rank: number;
   information_id: string;
   title: string | null;
@@ -27,6 +45,7 @@ export interface AgentMessage {
   content: string;
   status: 'pending' | 'completed' | 'failed' | 'cancelled';
   error_code?: string | null;
+  usage?: AgentUsage | null;
   citations: AgentCitation[];
   created_at: string;
   client_request_id?: string;
@@ -80,16 +99,26 @@ async function request<T>(path: string, token?: string, init: RequestInit = {}):
   });
   assertIdentity(captured);
   if (!response.ok) {
-    let code = `http_${response.status}`;
-    try { code = (await response.json())?.detail?.code || code; } catch { /* retain status */ }
-    if (response.status === 401 && !['invalid_session', 'session_token_required'].includes(code)) {
+    const error = await readAgentHttpError(response);
+    assertIdentity(captured);
+    if (response.status === 401 && !['invalid_session', 'session_token_required'].includes(error.message)) {
       expireIdentity(captured);
       throw new Error('authentication_required');
     }
-    throw new Error(code);
+    throw error;
   }
   const data = response.status === 204 ? undefined as T : await response.json() as T;
   assertIdentity(captured);
+  return data;
+}
+
+export async function loadAgentQuota(signal: AbortSignal): Promise<AgentQuota> {
+  const data = await request<AgentQuota>('/agent/quota', undefined, { signal, cache: 'no-store' });
+  if (![data?.limit, data?.used, data?.reserved, data?.remaining].every(
+    value => Number.isSafeInteger(value) && value >= 0,
+  ) || typeof data.reset_at !== 'string' || !Number.isFinite(Date.parse(data.reset_at))) {
+    throw new Error('invalid_quota');
+  }
   return data;
 }
 
@@ -176,7 +205,7 @@ export async function sendAgentMessage(
     const response = await fetch(`${base()}/agent/sessions/${encodeURIComponent(sessionId)}/messages/stream`, {
       method: 'POST',
       headers: { ...headers(captured.token), Accept: 'text/event-stream', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, client_request_id: clientRequestId, location }),
+      body: JSON.stringify({ content, client_request_id: clientRequestId, browsing_campus: browsingCampus.name, location }),
       signal: combined,
     });
     assertIdentity(captured);

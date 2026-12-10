@@ -10,7 +10,11 @@ async function readPageWithRetry(read: ReadPage, offset: number, signal: AbortSi
     signal.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(abort, timeoutMs);
     try {
-      return await read(offset, controller.signal);
+      // Enforce the deadline even when an adapter settles after cancellation.
+      return await new Promise<unknown>((resolve, reject) => {
+        controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+        read(offset, controller.signal).then(resolve, reject);
+      });
     } catch (cause) {
       if (signal.aborted) throw cause;
       const error = controller.signal.aborted ? new ActivityReadError('timeout', '活动读取超时，请重试。') : cause;

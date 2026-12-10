@@ -106,6 +106,8 @@ def test_explicit_date_prefix_preserves_exact_building_and_room(database):
         process_batch(database, RetrievalSettings(dimensions=3), client=FakeEncoder())
     cases = {
         "11月18日二教101上什么课？": {"math-101"},
+        "11月18日上午二教101上什么课？": set(),
+        "今天下午二教101上什么课？": {"math-101"},
         "请问2026年11月18日第二教学楼1101上什么课？": {"math-1101"},
         "2026-11-18，三教101上什么课？": {"physics-101"},
         "１１月１８号　二教１０１上什么课？": {"math-101"},
@@ -124,6 +126,85 @@ def test_explicit_date_prefix_preserves_exact_building_and_room(database):
                     embedding_client=FakeEncoder(),
                 )
                 assert {row.source_id for row in rows} == expected, (mode, question)
+
+
+def test_reverse_lookup_with_month_day_evidence_and_room(database):
+    from uuid import uuid4
+
+    from app.db.models import ActivityRecord, ActivitySource, SourceArticle
+    from app.services.agent.retrieval import read_fulltext
+
+    sample = {
+        "now": NOW.isoformat(),
+        "distractor_count": 0,
+        "documents": [
+            {"id": "notice", "title": "学院周报", "content": "档案整理讲座，由林老师主讲。"},
+            {
+                "id": "event",
+                "title": "档案整理讲座",
+                "content": "林老师主讲，资料楼A座101。",
+                "location": "资料楼A座101",
+            },
+        ],
+    }
+    with database.begin() as db:
+        seed(db, sample)
+    with database.begin() as db:
+        parent, event = [
+            db.scalar(select(InformationRecord).where(InformationRecord.source_id == key))
+            for key in ("notice", "event")
+        ]
+        parent.record_kind, event.record_kind = "article", "activity"
+        job = uuid4()
+        db.add(
+            SourceArticle(
+                id=parent.id,
+                information_id=parent.id,
+                platform=parent.platform,
+                source_id=parent.source_id,
+                fingerprint="abc",
+                revision=1,
+                fetched_at=NOW,
+                job_id=job,
+            )
+        )
+        db.add(
+            ActivityRecord(id=event.id, group_id=event.id, facts={}, available=True, updated_at=NOW)
+        )
+        db.flush()
+        link = ActivitySource(
+            activity_id=event.id,
+            article_id=parent.id,
+            active=True,
+            job_id=job,
+            evidence={
+                "activity_date": {"value": "11月18日", "quote": "11月18日（周三）"},
+                "activity_start_at": {"value": "9:00", "quote": "9:00"},
+            },
+        )
+        db.add(link)
+        event_id, parent_id = event.id, parent.id
+    query = "11月18日上午资料楼A座101安排了哪场讲座？谁主讲？"
+    with database() as db:
+        rows = search_information(db, query, now=NOW)
+        assert [row.id for row in rows] == [event_id]
+        expanded = read_fulltext(db, rows, [1], question=query, now=NOW, pinned=())
+        assert len(expanded) == 1 and "档案整理讲座，由林老师主讲。" in expanded[0].content
+        for wrong in (
+            "11月18日下午资料楼A座101",
+            "11月18日上午资料楼B座101",
+            "11月18日上午资料楼A座1101",
+            "11月19日上午资料楼A座101",
+            "2026年11月18日上午资料楼A座101",
+        ):
+            assert not search_information(db, wrong, now=NOW)
+        db.get(InformationRecord, parent_id).published_at = NOW - timedelta(days=366)
+        db.flush()
+        assert not search_information(db, query, now=NOW)
+        db.get(InformationRecord, parent_id).published_at = NOW
+        db.get(ActivitySource, (event_id, parent_id)).active = False
+        db.flush()
+        assert not search_information(db, query, now=NOW)
 
 
 def test_long_context_cannot_recall_sources_before_topic_switch(database):
@@ -290,7 +371,11 @@ def test_follow_up_rereads_past_notice_without_relaxing_new_time_or_room(databas
     for mode in modes:
         config = RetrievalSettings(mode=mode, dimensions=3)
         with database() as session:
-            for question in ("那现在还能参加吗？", "这个讲座现在还有机会参加吗？"):
+            for question in (
+                "那现在还能参加吗？",
+                "这个讲座现在还有机会参加吗？",
+                "那我现在赶过去还听得到吗？",
+            ):
                 _, query, pinned = conversation_context(messages, question, NOW)
                 diagnostics = {}
                 rows = search_information(
@@ -521,7 +606,7 @@ def test_deep_match_keeps_introductory_facts_without_duplicate_sources(database,
 
     def deep_match(session, *args):
         row = session.get(InformationRecord, identity)
-        return [(row, split_record(row, settings)[-1].body, 0.1)]
+        return [(row, split_record(row, settings)[-1].body, 0.1, 1)]
 
     monkeypatch.setattr("app.services.agent.retrieval._vector_candidates", deep_match)
     with database() as session:

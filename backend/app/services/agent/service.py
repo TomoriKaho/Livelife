@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,8 +13,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import AgentSettings
 from app.db.models import AgentIpWindow, AgentMessage, AgentSession, AgentUserUsage, User
-from app.services.agent.llm import estimate_input_tokens
-from app.services.agent.retrieval import RetrievedInformation, search_information
+from app.services.agent.llm import estimate_input_tokens, fit_sources
+from app.services.agent.retrieval import cited_snapshots, read_fulltext, search_information
 from app.services.retrieval.config import get_retrieval_settings
 from app.services.retrieval.embeddings import EmbeddingClient, PreparedQuery
 
@@ -43,11 +44,19 @@ def _is_contextual_follow_up(content: str) -> bool:
 
 
 class AgentError(RuntimeError):
-    def __init__(self, code: str, status_code: int, *, retry_after: int | None = None):
+    def __init__(
+        self,
+        code: str,
+        status_code: int,
+        *,
+        retry_after: int | None = None,
+        reset_at: datetime | None = None,
+    ):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
         self.retry_after = retry_after
+        self.reset_at = reset_at
 
 
 def _digest(secret: str, label: str, value: str) -> str:
@@ -87,7 +96,7 @@ def create_session(
     )
     with factory() as session, session.begin():
         if not _hit_ip_window(session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
         session.add(row)
         _prune_expired(session, now)
     return {**_summary(row), "session_token": token}
@@ -97,6 +106,12 @@ def _window_start(now: datetime, duration: timedelta) -> datetime:
     epoch = int(now.timestamp())
     size = int(duration.total_seconds())
     return datetime.fromtimestamp(epoch - epoch % size, UTC)
+
+
+def _window_limit(code: str, now: datetime, duration: timedelta) -> AgentError:
+    reset_at = _window_start(now, duration) + duration
+    remaining = ceil((reset_at - datetime.now(UTC)).total_seconds())
+    return AgentError(code, 429, retry_after=max(0, remaining), reset_at=reset_at)
 
 
 def _prune_expired(session: Session, now: datetime) -> None:
@@ -141,7 +156,7 @@ def get_history(
         usage = _usage(session, user_id, now)
         row = _session(session, settings, token, now, user_id)
         _expire_request(session, row, usage, now)
-        return {**_summary(row), "messages": row.messages or []}
+        return {**_summary(row), "messages": [_safe_message(m) for m in row.messages or []]}
 
 
 def _hit_ip_window(session: Session, ip_hash: str, now: datetime, limit: int) -> bool:
@@ -166,6 +181,10 @@ def _hit_ip_window(session: Session, ip_hash: str, now: datetime, limit: int) ->
 def _safe_message(message: dict[str, Any]) -> dict:
     result = dict(message)
     result["id"] = str(result["id"])
+    if result.get("role") == "assistant":
+        result["citations"] = cited_snapshots(
+            result.get("content", ""), result.get("citations", [])
+        )
     return result
 
 
@@ -190,6 +209,21 @@ def _usage(session: Session, user_id: UUID, now: datetime) -> AgentUserUsage:
     return session.scalar(
         select(AgentUserUsage).where(AgentUserUsage.user_id == user_id).with_for_update()
     )
+
+
+def get_quota(factory: sessionmaker[Session], settings: AgentSettings, *, user_id: UUID) -> dict:
+    with factory() as session:
+        usage = session.get(AgentUserUsage, user_id)
+        now = datetime.now(UTC)
+        used = usage.tokens_used if usage and usage.usage_day == now.date() else 0
+        reserved = usage.tokens_reserved if usage else 0
+        return {
+            "limit": settings.daily_token_quota,
+            "used": used,
+            "reserved": reserved,
+            "remaining": max(0, settings.daily_token_quota - used - reserved),
+            "reset_at": _window_start(now, timedelta(days=1)) + timedelta(days=1),
+        }
 
 
 def _prepare_embedding(
@@ -228,14 +262,14 @@ def _prepare_embedding(
                 usage.usage_day == now.date()
                 and usage.tokens_used + usage.tokens_reserved >= settings.daily_token_quota
             ):
-                raise AgentError("token_quota_exceeded", 429, retry_after=86400)
+                raise _window_limit("token_quota_exceeded", now, timedelta(days=1))
             if usage.active_request_expires_at and usage.active_request_expires_at > now:
                 raise AgentError("user_request_in_progress", 429, retry_after=10)
             if (
                 usage.request_window_start == _window_start(now, REQUEST_WINDOW)
                 and usage.request_count >= settings.requests_per_minute
             ):
-                raise AgentError("user_rate_limited", 429, retry_after=60)
+                raise _window_limit("user_rate_limited", now, REQUEST_WINDOW)
         completed = _context_rows(
             session, row.id, content, before_sequence=previous.sequence if previous else None
         )
@@ -245,7 +279,7 @@ def _prepare_embedding(
         # Commit one IP slot before model work, including overlapping preflights.
         # Encoding attempts consume resources even if later admission fails.
         if not _hit_ip_window(session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
     return PreparedQuery(query, EmbeddingClient(retrieval_settings)), True
 
 
@@ -259,6 +293,7 @@ def begin_request(
     client_request_id: UUID,
     ip: str,
     location: dict | None = None,
+    browsing_campus: str | None = None,
 ) -> dict:
     content = content.strip()
     if not content:
@@ -278,7 +313,7 @@ def begin_request(
         if not ip_admitted and not _hit_ip_window(
             session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour
         ):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
 
         previous_row = session.scalar(
             select(AgentMessage).where(
@@ -329,7 +364,7 @@ def begin_request(
         ):
             raise AgentError("user_request_in_progress", 429, retry_after=10)
         if usage.request_count >= settings.requests_per_minute:
-            raise AgentError("user_rate_limited", 429, retry_after=60)
+            raise _window_limit("user_rate_limited", now, REQUEST_WINDOW)
 
         # Use prior dialogue only as a retrieval hint for explicit follow-ups. The
         # model still receives this turn's newly retrieved public records as evidence.
@@ -341,7 +376,9 @@ def begin_request(
         )
         from app.services.agent.context import conversation_context
 
-        history, retrieval_query, pinned = conversation_context(completed, content, now, location)
+        history, retrieval_query, pinned = conversation_context(
+            completed, content, now, location, browsing_campus=browsing_campus
+        )
         sources = search_information(
             session,
             retrieval_query,
@@ -351,10 +388,7 @@ def begin_request(
             settings=retrieval_settings,
             embedding_client=prepared,
         )
-        context_chars = sum(len(source.content) for source in sources)
-        if context_chars > settings.max_context_chars:
-            sources = _limit_sources(sources, settings.max_context_chars)
-            context_chars = sum(len(source.content) for source in sources)
+        sources = fit_sources(settings, history, sources)
 
         request_id = str(uuid4())
         user_message_id = str(previous_row.id) if previous_row is not None else str(uuid4())
@@ -366,7 +400,7 @@ def begin_request(
             else 0
         )
         if usage.tokens_used + usage.tokens_reserved + estimate > settings.daily_token_quota:
-            raise AgentError("token_quota_exceeded", 429, retry_after=86400)
+            raise _window_limit("token_quota_exceeded", now, timedelta(days=1))
 
         usage.request_count += 1
         usage.active_request_id = request_id
@@ -403,7 +437,7 @@ def begin_request(
             "content": "",
             "status": "pending",
             "request_id": request_id,
-            "citations": [source.citation(index) for index, source in enumerate(sources, start=1)],
+            "citations": [],
             "created_at": assistant_created_at,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -447,34 +481,55 @@ def begin_request(
             "sources": sources,
             "history": history,
             "estimate": estimate,
+            "received_at": now,
+            "pinned": pinned,
         }
 
 
-def _limit_sources(sources: tuple[RetrievedInformation, ...], max_chars: int):
-    selected: list[RetrievedInformation] = []
-    remaining = max_chars
-    for source in sources:
-        if remaining <= 0:
-            break
-        content = source.content[:remaining]
-        selected.append(
-            RetrievedInformation(
-                id=source.id,
-                title=source.title,
-                source_url=source.source_url,
-                platform=source.platform,
-                source_id=source.source_id,
-                published_at=source.published_at,
-                activity_location=source.activity_location,
-                activity_start_at=source.activity_start_at,
-                activity_end_at=source.activity_end_at,
-                registration_deadline_at=source.registration_deadline_at,
-                content=content,
-                score=source.score,
-            )
+def begin_fulltext_round(factory, settings, state, ranks, first_tokens):
+    """Recheck visibility, then reserve the second call on the existing request lease."""
+    now = datetime.now(UTC)
+    with factory() as db, db.begin():
+        usage = _usage(db, state["user_id"], now)
+        request_id = state["assistant_message"]["request_id"]
+        if (
+            usage.active_request_id != request_id
+            or not usage.active_request_expires_at
+            or usage.active_request_expires_at <= now
+        ):
+            raise AgentError("request_expired", 409)
+        message = db.get(AgentMessage, UUID(state["assistant_message"]["id"]), with_for_update=True)
+        if (
+            message is None
+            or message.payload.get("request_id") != request_id
+            or message.payload["status"] != "pending"
+        ):
+            raise AgentError("request_expired", 409)
+        sources = read_fulltext(
+            db,
+            state["sources"],
+            ranks,
+            question=state["user_message"]["content"],
+            now=state["received_at"],
+            pinned=state["pinned"],
+            retain_snippets=True,
         )
-        remaining -= len(content)
-    return tuple(selected)
+        sources = fit_sources(settings, state["history"], sources)
+        if not sources:
+            return ()
+        estimate = estimate_input_tokens(
+            settings, history=state["history"], sources=sources, allow_fulltext=False
+        )
+        reservation = first_tokens + estimate + settings.max_output_tokens
+        extra = reservation - message.payload["reserved_tokens"]
+        if usage.tokens_used + usage.tokens_reserved + extra > settings.daily_token_quota:
+            raise AgentError("token_quota_exceeded", 429)
+        usage.tokens_reserved += extra
+        message.payload = {
+            **message.payload,
+            "reserved_tokens": reservation,
+        }
+        return sources
 
 
 def finish_request(
@@ -489,6 +544,7 @@ def finish_request(
     input_tokens: int,
     output_tokens: int,
     estimated_usage: bool,
+    citations: list | None = None,
     error_code: str | None = None,
 ) -> None:
     now = datetime.now(UTC)
@@ -525,6 +581,7 @@ def finish_request(
         message = dict(stored.payload)
         message.update(
             content=answer,
+            citations=citations or [],
             status=status,
             completed_at=now.isoformat(),
             input_tokens=input_tokens,
@@ -649,7 +706,7 @@ def get_conversation(factory, settings, session_id, *, user_id, limit=50, before
         page = rows[:limit]
         return {
             **_summary(row),
-            "messages": [dict(item.payload) for item in reversed(page)],
+            "messages": [_safe_message(item.payload) for item in reversed(page)],
             "next_before": page[-1].sequence if len(rows) > limit else None,
         }
 
@@ -681,6 +738,9 @@ def _expire_request(db, row, usage, now):
             "completed_at": now.isoformat(),
         }
     if usage.active_request_id == row.active_request_id:
+        if usage.usage_day != now.date():
+            usage.usage_day = now.date()
+            usage.tokens_used = 0
         usage.tokens_used += usage.tokens_reserved
         usage.tokens_reserved = 0
         usage.active_request_id = None
@@ -720,7 +780,10 @@ def _context_rows(db, session_id, question, *, before_sequence: int | None = Non
         completed = completed.where(AgentMessage.sequence >= topic_start)
     rows = db.scalars(completed.order_by(AgentMessage.sequence.desc()).limit(8)).all()
     anchor = db.scalar(
-        completed.where(func.json_array_length(AgentMessage.payload["citations"]) > 0)
+        completed.where(
+            func.json_array_length(AgentMessage.payload["citations"]) > 0,
+            AgentMessage.payload["content"].as_string().contains("[S"),
+        )
         .order_by(AgentMessage.sequence.desc())
         .limit(1)
     )

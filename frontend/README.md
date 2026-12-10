@@ -7,6 +7,7 @@
 - [构建、预览与检查](#构建预览与检查)
 - [内部调试工具与构建模式](#内部调试工具与构建模式)
 - [手绘 UI 渲染](src/plugins/README.md)与[静态装饰资源](src/assets/sketch/README.md)
+- [界面风格切换](src/pages/more/README.md#界面风格切换)：默认彩铅、设备级燕园像素与回归步骤。
 - [Android 开发与测试](android/README.md)
 
 ## 运行环境与安装
@@ -196,5 +197,6 @@ npm run preview
 2. 用超过100条同日的独立开发活动核对分页完整；分别验证仅日期、明确全天、跨日、北京时间23:30到次日00:30、恰在零点结束及缺少结束时间。开发数据应明确标记，不能改真实公告日期冒充近期活动。
 3. 验证线上及地点未匹配活动可见，未知日期单列；取消仍在原日期标记，延期不再占旧日期，改期/换地点和收藏状态一致，详情展示变更摘录与来源。
 4. 320px/390px 检查无横向溢出、卡片及收藏按钮有内边距；断网、超时、无数据、404和重试分别有提示，不出现演示正文或评论。Android 原生返回、安全区、外链往返另行实机验证。
+5. 跨北京时间零点或切回前台后，核对“今天”和活动变更已更新，所选日期、来源、待定模式及月/周视图仍保留。保持页面可见时手动调整设备时间，最多一分钟后会重新核对日期。断网后回到页面，同一范围的上次结果应有过期提示；切换范围应清空旧结果。恢复网络或点击“重新加载活动”后核对最新状态。
 
-运行 `node --test scripts/calendar.test.mjs scripts/favorites.test.mjs` 验证日期边界及收藏状态，执行 `npm run build:preview` 和 `npm run build:production` 验证类型及产物；网页替身测试不代表真实后端或 Android 已通过。
+运行 `node --test scripts/calendar*.test.mjs scripts/favorites.test.mjs` 验证日期边界及收藏状态，执行 `npm run build:preview` 和 `npm run build:production` 验证类型及产物；网页替身测试不代表真实后端或 Android 已通过。

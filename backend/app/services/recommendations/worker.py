@@ -2,6 +2,8 @@
 
 import argparse
 import asyncio
+import json
+import os
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -71,9 +73,19 @@ def main():
 
     async def run():
         while True:
+            result = await run_once(
+                database.session_factory, limit=args.limit, retry_failed=args.retry_failed
+            )
+            # Emitted only after classification and the whole inbox sync finish.
             print(
-                await run_once(
-                    database.session_factory, limit=args.limit, retry_failed=args.retry_failed
+                json.dumps(
+                    {
+                        **result,
+                        "event": "recommendations_cycle_completed",
+                        "completed_at": datetime.now(UTC).isoformat(),
+                        "sha": os.environ.get("LIVELIFE_BACKEND_SHA"),
+                        "pid": os.getpid(),
+                    }
                 ),
                 flush=True,
             )

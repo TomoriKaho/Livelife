@@ -5,7 +5,8 @@ import re
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from app.services.agent.retrieval import _terms
+from app.services.agent.retrieval import _terms, cited_snapshots
+from app.services.retrieval.constraints import PARTICIPATION
 
 TOPIC_SWITCH_MARKERS = ("换个话题", "换一个话题", "另一个问题", "改问")
 
@@ -37,8 +38,14 @@ def _follow_up(question):
         )
     ):
         return True
+    if re.search(r"[这那](?:次|部|篇|项|个系列)(?![年月日])", question):
+        return True
     # Bounded elliptical questions, not arbitrary new questions with shared words.
     compact = re.sub(r"[\s，,。.!！?？]", "", question)
+    if re.fullmatch(
+        rf"(?:那|那么|所以)?(?:我|我们)?{PARTICIPATION.pattern}(?:吗|么|呢|啊)?", compact
+    ):
+        return True
     return bool(
         re.fullmatch(
             r"(?:那|那么|所以|请问)?(?:现在|此刻)?"
@@ -52,13 +59,10 @@ def _follow_up(question):
 
 
 def _referenced_sources(message):
-    sources = message.get("citations", [])
-    used = {int(rank) for rank in re.findall(r"\[S(\d+)\]", message.get("content", ""))}
-    # When the answer cites specific records, don't pin every candidate it received.
-    return [s for n, s in enumerate(sources, 1) if not used or s.get("rank", n) in used]
+    return cited_snapshots(message.get("content", ""), message.get("citations", []))
 
 
-def conversation_context(messages, question, now, location=None):
+def conversation_context(messages, question, now, location=None, *, browsing_campus=None):
     # A follow-up to a new topic must not revive the previous topic's source anchor.
     topic_start = next(
         (
@@ -74,7 +78,7 @@ def conversation_context(messages, question, now, location=None):
     anchors = set()
     # Recall the latest source-backed task, even after >8 intervening messages.
     cited = next(
-        (i for i in range(len(messages) - 1, -1, -1) if messages[i].get("citations")), None
+        (i for i in range(len(messages) - 1, -1, -1) if _referenced_sources(messages[i])), None
     )
     if cited is not None:
         anchors.add(cited)
@@ -97,21 +101,24 @@ def conversation_context(messages, question, now, location=None):
     pinned = []
     hints = []
     if follow_up:
-        hints.extend(message["content"][:500] for message in messages[-2:])
-        for i in sorted(anchors):
-            if messages[i]["role"] == "user":
-                hints.append(messages[i]["content"][:500])
-            for source in _referenced_sources(messages[i]):
+        # Only the latest cited answer owns the reference. Older keyword matches
+        # can help the model understand history but cannot nominate evidence.
+        if cited is not None:
+            for source in _referenced_sources(messages[cited]):
                 try:
                     pinned.append(UUID(str(source["information_id"])))
                 except (KeyError, ValueError):
                     continue
                 hints.append(source.get("title") or "")
+        if not pinned:
+            hints.extend(message["content"][:500] for message in messages[-2:])
     runtime = {
         "received_at": now.isoformat(),
         "time_zone": "Asia/Shanghai",
         "local_time": now.astimezone(ZoneInfo("Asia/Shanghai")).isoformat(),
     }
+    if browsing_campus:
+        runtime["browsing_campus"] = browsing_campus
     if location and -10000 <= now.timestamp() * 1000 - location["timestamp"] <= 120000:
         runtime["location"] = location
     # Ephemeral: neither the coordinate snapshot nor this wrapper is persisted.

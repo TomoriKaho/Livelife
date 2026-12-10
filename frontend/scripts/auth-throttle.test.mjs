@@ -9,28 +9,95 @@ const code = ts.transpileModule(readFileSync(new URL('../src/api/auth.ts', impor
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const storage = () => { const map = new Map(); return { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) }; };
-function setup(wait) {
-  const exports = {}, localStorage = storage(), sessionStorage = storage();
-  sessionStorage.setItem('livelife.auth.token', 'synthetic-existing-session');
-  vm.runInNewContext(code, { exports, localStorage, sessionStorage, AbortSignal,
-    window: { addEventListener() {} }, fetch: async () => new Response(null, { status: 429, headers: wait === null ? {} : { 'Retry-After': wait } }),
+function setup({ localStorage = storage(), config, fetch } = {}) {
+  const exports = {}, sessionStorage = storage(), listeners = new Map();
+  const previewState = { enabled: config !== undefined, config };
+  vm.runInNewContext(code, { exports, localStorage, sessionStorage, AbortSignal, URL,
+    window: { addEventListener: (name, handler) => listeners.set(name, handler) }, fetch,
     require(name) {
       if (name === 'vue') return { reactive: value => value };
-      if (name === '../platform/android-config') return { checkAndroidStatus: async () => {} };
-      if (name === '../platform/runtime-config') return { previewState: { enabled: false } };
+      if (name === '../platform/android-config') return { checkAndroidStatus: async () => {}, androidState: { config: null } };
+      if (name === '../platform/runtime-config') return { previewState };
       if (name === '../platform/web') return { getApiBaseUrl: () => 'https://synthetic.invalid' };
       if (name === './auth-return') return { safeReturnTo };
       throw new Error(`Unexpected dependency ${name}`);
     },
   });
-  return { ...exports, sessionStorage };
+  return { ...exports, sessionStorage, previewState, storageChanged: key => listeners.get('storage')({ key, storageArea: localStorage }) };
 }
 test('429 carries bounded retry seconds and preserves an existing session for login and password change', async () => {
   for (const [header, expected] of [['30', 30], ['0', 1], ['999999', 900], ['NaN', 60], [null, 60]]) {
-    const f = setup(header);
+    const f = setup({ fetch: async () => new Response(null, { status: 429,
+      headers: header === null ? {} : { 'Retry-After': header } }) });
+    f.writeAuthToken('synthetic-existing-session');
     for (const work of [() => f.login('synthetic@pku.edu.cn', 'synthetic', false), () => f.changePassword('synthetic', 'synthetic-new')]) {
       await assert.rejects(work, error => error instanceof f.AuthRateLimitError && error.retryAfter === expected && error.message.includes(`${expected} 秒`));
       assert.equal(f.sessionStorage.getItem('livelife.auth.token'), 'synthetic-existing-session');
     }
   }
+});
+
+const origin = 'https://preview.invalid', sha = 'a'.repeat(40), branch = 'b'.repeat(32);
+const staging = { backend_mode: 'staging', backend_sha: sha, api_base_url: origin + '/api/staging/' };
+const own = { backend_mode: 'own', backend_sha: sha, api_base_url: origin + '/api/versions/be-' + sha + '-' + branch + '/' };
+
+test('paired backends keep independent remembered and tab-only sessions on the same origin', () => {
+  const localStorage = storage();
+  localStorage.setItem('livelife.auth.token', 'legacy');
+  const calendar = setup({ localStorage, config: staging });
+  const agent = setup({ localStorage, config: own });
+  assert.equal(agent.readAuthToken(), null);
+  calendar.writeAuthToken('staging-session', true);
+  agent.writeAuthToken('branch-session', true);
+  assert.equal(calendar.readAuthToken(), 'staging-session');
+  assert.equal(agent.readAuthToken(), 'branch-session');
+  calendar.clearSession();
+  assert.equal(agent.readAuthToken(), 'branch-session');
+  assert.equal(localStorage.getItem('livelife.auth.token'), 'legacy');
+
+  const otherTab = setup({ localStorage, config: own });
+  assert.equal(otherTab.readAuthToken(), 'branch-session');
+  agent.writeAuthToken('tab-session', false);
+  assert.equal(otherTab.readAuthToken(), null);
+  assert.equal(agent.readAuthToken(), 'tab-session');
+  calendar.writeAuthToken('other-session', true);
+  assert.equal(agent.readAuthToken(), 'tab-session');
+});
+
+test('storage notifications follow the backend database across releases and ignore other previews', () => {
+  const localStorage = storage(), agent = setup({ localStorage, config: own });
+  let key, changes = 0;
+  const set = localStorage.setItem;
+  localStorage.setItem = (name, value) => { key = name; set(name, value); };
+  agent.writeAuthToken('remembered', true);
+  const agentKey = key;
+  agent.onAuthSessionChange(() => { changes++; });
+  setup({ localStorage, config: staging }).writeAuthToken('staging', true);
+  agent.storageChanged(key);
+  assert.equal(changes, 0);
+  agent.storageChanged(agentKey);
+  assert.equal(changes, 1);
+  const nextSha = 'c'.repeat(40);
+  agent.previewState.config = { ...own, backend_mode: 'fixed', backend_sha: nextSha, api_base_url: own.api_base_url.replace(sha, nextSha) };
+  assert.equal(agent.readAuthToken(), 'remembered');
+  agent.previewState.config = { ...own, api_base_url: own.api_base_url.replace(branch, 'd'.repeat(32)) };
+  assert.equal(agent.readAuthToken(), null);
+  agent.previewState.config = { ...own, api_base_url: origin + '/api/versions/be-' + sha + '/' };
+  assert.equal(agent.readAuthToken(), null);
+  agent.previewState.config = null;
+  assert.equal(agent.readAuthToken(), null);
+  assert.throws(() => agent.writeAuthToken('unknown', true));
+});
+
+test('session restoration preserves credentials on a transient failure and drops a confirmed 401', async () => {
+  let status = 503;
+  const tab = setup({ config: own, fetch: async () => new Response('{}', {
+    status, headers: { 'X-Livelife-Backend-SHA': sha },
+  }) });
+  tab.writeAuthToken('test-session', true);
+  assert.equal(await tab.restoreSession(), null);
+  assert.equal(tab.readAuthToken(), 'test-session');
+  status = 401;
+  assert.equal(await tab.restoreSession(), null);
+  assert.equal(tab.readAuthToken(), null);
 });
