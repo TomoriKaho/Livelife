@@ -16,7 +16,7 @@ def normalize_location(text: str) -> str:
 
 def room_and_floor(suffix: str) -> tuple[str | None, str | None]:
     suffix = suffix.lstrip(" ,，:：")
-    zone_match = re.match(r"东区|西区|北配楼|南配楼", suffix)
+    zone_match = re.match(r"东区|西区|北配楼|南配楼|[a-z]座", suffix)
     zone = zone_match[0] if zone_match else ""
     if zone_match:
         suffix = suffix[zone_match.end() :].lstrip(" ,，:：")
@@ -25,7 +25,7 @@ def room_and_floor(suffix: str) -> tuple[str | None, str | None]:
     if floor_match:
         suffix = suffix[floor_match.end() :].lstrip(" ,，:：")
     if not zone:
-        zone_match = re.match(r"东区|西区|北配楼|南配楼", suffix)
+        zone_match = re.match(r"东区|西区|北配楼|南配楼|[a-z]座", suffix)
         if zone_match:
             zone = zone_match[0]
             suffix = suffix[zone_match.end() :].lstrip(" ,，:：")
