@@ -98,20 +98,22 @@ def test_missing_or_conflicting_metadata_rejected(changes):
 
 def test_batch_validates_before_yield_and_rejects_duplicate_identity(tmp_path):
     file = tmp_path / "input.json"
-    file.write_text(json.dumps([snapshot(), snapshot(source_url=LONG + "&scene=2")]))
+    file.write_text(
+        json.dumps([snapshot(), snapshot(source_url=LONG + "&scene=2")]), encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="duplicate"):
         WeChatSnapshotSource(file).fetch()
-    file.write_text(json.dumps([snapshot(), snapshot(content="")]))
+    file.write_text(json.dumps([snapshot(), snapshot(content="")]), encoding="utf-8")
     with pytest.raises(ValueError):
         WeChatSnapshotSource(file).fetch()
-    file.write_text("[]")
+    file.write_text("[]", encoding="utf-8")
     with pytest.raises(ValueError):
         WeChatSnapshotSource(file).fetch()
 
 
 def test_prepare_cli_writes_article_only_and_never_changes_input(tmp_path):
     source, output = tmp_path / "input.json", tmp_path / "output.json"
-    source.write_text(json.dumps(snapshot()))
+    source.write_text(json.dumps(snapshot(), ensure_ascii=False), encoding="utf-8")
     before = source.read_bytes()
     command = [
         sys.executable,
@@ -121,14 +123,16 @@ def test_prepare_cli_writes_article_only_and_never_changes_input(tmp_path):
         "--output",
         str(output),
     ]
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"articles": 1, "published": False}
     assert source.read_bytes() == before
-    assert json.loads(output.read_text())[0]["source_id"] == article_identity(LONG)[0]
-    source.write_text(json.dumps(snapshot(activity_date="2026-12-06")))
+    prepared = json.loads(output.read_text(encoding="utf-8"))[0]
+    assert prepared["source_id"] == article_identity(LONG)[0]
+    assert prepared["content"] == snapshot()["content"]
+    source.write_text(json.dumps(snapshot(activity_date="2026-12-06")), encoding="utf-8")
     output.unlink()
-    result = subprocess.run(command, capture_output=True, text=True)
+    result = subprocess.run(command, capture_output=True)
     assert result.returncode != 0
     assert not output.exists()
 
@@ -145,7 +149,7 @@ def test_prepare_cli_writes_article_only_and_never_changes_input(tmp_path):
 )
 def test_browser_capture_long_link_matches_python_identity(capture_url, metadata):
     # No network, browser, source material or model. Exercise the actual capture JS.
-    script = Path("app/services/ingestion/wechat_capture.js").read_text()
+    script = Path("app/services/ingestion/wechat_capture.js").read_text(encoding="utf-8")
     harness = """
 const capture = eval('(' + process.argv[1] + ')');
 const values = {'#activity-name':'合成文章','#js_name':'合成号',
@@ -157,9 +161,10 @@ capture({url:()=>process.argv[2],evaluate:fn=>fn()}).then(x=>console.log(JSON.st
     result = subprocess.run(
         ["node", "-e", harness, script, capture_url, json.dumps(metadata)],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=True,
     )
     item = normalize_snapshot(json.loads(result.stdout))
+    assert item.content == "合成正文"
     assert item.source_id == article_identity(LONG)[0]
     assert str(item.source_url) == LONG
