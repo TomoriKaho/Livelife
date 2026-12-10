@@ -1,9 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { AgentCitation } from '../../api/agent';
 import { safeSourceUrl } from '../../api/content';
 import AgentIcon from './AgentIcon.vue';
 
-defineProps<{ citation: AgentCitation }>();
+const props = defineProps<{ citation: AgentCitation }>();
+const snippet = computed(() => (props.citation.snippet ?? '')
+  .split(/\r\n?|\n/)
+  .flatMap(line => {
+    if (!line.includes('\uFFFC')) return [line];
+    const text = line.replace(/\uFFFC+/g, ' ').trim();
+    return text ? [text] : [];
+  })
+  .join('\n').trim());
 </script>
 
 <template>
@@ -13,14 +22,14 @@ defineProps<{ citation: AgentCitation }>();
       <span v-if="!citation.published_at" class="citation-platform">{{ citation.platform }}</span>
       <a v-if="safeSourceUrl(citation.source_url)" class="citation-link" :href="citation.source_url" target="_blank" rel="noopener noreferrer" :aria-label="`查看来源 ${citation.rank} 的原文`">原文 <span aria-hidden="true">↗</span></a>
     </div>
-    <details v-if="citation.snippet?.trim() || citation.title">
+    <details v-if="snippet">
       <summary>
         <strong class="citation-title">{{ citation.title || '未命名资料' }}</strong>
         <AgentIcon name="chevron" />
       </summary>
-      <p v-if="citation.snippet?.trim()" class="citation-snippet">{{ citation.snippet }}</p>
+      <p class="citation-snippet">{{ snippet }}</p>
     </details>
-    <strong v-else class="citation-title">未命名资料</strong>
+    <strong v-else class="citation-title">{{ citation.title || '未命名资料' }}</strong>
   </div>
 </template>
 

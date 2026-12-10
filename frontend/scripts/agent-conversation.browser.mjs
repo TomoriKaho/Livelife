@@ -66,14 +66,16 @@ export async function verifyAgentConversation() {
     emit(0, 'message_start', { message_id: crypto.randomUUID() });
     emit(0, 'delta', { text: '第一段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段', 'First delta was not rendered before completion');
-    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', published_at: '2026-12-06T09:00:00+08:00', snippet: '公开片段'.repeat(100), source_url: 'https://example.test/source' });
+    const excerpt = '公开片段'.repeat(100) + '\n\nOBJ 文件 🎬';
+    const importedExcerpt = '\uFFFC\n  \uFFFC\uFFFC  \r\n' + excerpt.replace('OBJ 文件', 'OBJ\uFFFC文件') + '\n\uFFFC';
+    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', published_at: '2026-12-06T09:00:00+08:00', snippet: importedExcerpt, source_url: 'https://example.test/source' });
     await waitFor(() => document.querySelector('#app .citation-link'), 'Citation was not rendered during streaming');
     const card = document.querySelector('#app .citation-card');
     assert(!card.querySelector('.citation-meta time') && !card.querySelector('.citation-meta').textContent.includes('2026'), 'source header omits the publication date');
     const details = card.querySelector('details');
     assert(card.querySelector('.citation-number').textContent === '来源 1' && !details.open, 'numbered source starts collapsed');
     details.querySelector('summary').click();
-    assert(details.open && card.querySelector('.citation-snippet').textContent === '公开片段'.repeat(100), 'expanded source preserves the full excerpt');
+    assert(details.open && card.querySelector('.citation-snippet').textContent === excerpt, 'excerpt omits object placeholders and preserves paragraphs, literal OBJ and emoji');
     details.querySelector('summary').click();
     assert(!details.open && card.querySelector('.citation-link').href === 'https://example.test/source', 'source closes and retains its original link');
     emit(0, 'delta', { text: '第二段[S1]，格式示例 `[S1]`' });
