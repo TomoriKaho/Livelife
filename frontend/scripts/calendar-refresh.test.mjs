@@ -74,7 +74,7 @@ test('Beijing year rollover refreshes the same window, coalesces resume signals 
   assert.equal(today.value, '2027-02-01');
 });
 
-test('offline refresh retains its snapshot, a new scope clears it, and timeout rejects late responses', async t => {
+test('offline refresh retains its snapshot; a new scope clears it and ignores late responses', async t => {
   const { requests, data, window, undated } = mount(t);
   requests[0].resolve([detail('scheduled')]);
   await flush();
@@ -97,9 +97,12 @@ test('offline refresh retains its snapshot, a new scope clears it, and timeout r
   const pending = requests.at(-1);
   assert.equal(pending.undated, true);
   t.mock.timers.tick(10_000);
-  assert.equal(data.loading.value, false);
-  assert.match(data.error.value, /超时/);
+  // A slow page still has its own timeout and retry budget.
+  assert.equal(data.loading.value, true);
+  assert.equal(pending.signal.aborted, false);
+  assert.equal(data.error.value, '');
   const retried = data.reload();
+  assert.equal(pending.signal.aborted, true);
   pending.resolve([detail('scheduled')]);
   reconnect.reject(new Error('outdated'));
   await flush();

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from app.db.dependencies import get_session
-from app.schemas.activity import ActivityDetail, ActivityPage
+from app.schemas.activity import ActivityDetail, ActivityPage, CalendarSummaryPage
 from app.schemas.content_feed import ContentPage, ContentQuery
 from app.schemas.information import InformationQuery
 from app.services.content.activities import activity_detail
@@ -18,7 +18,9 @@ router = APIRouter(prefix="/content", tags=["content"])
 
 
 @router.get(
-    "/calendar", response_model=ActivityPage, responses={503: {"description": "数据库未配置"}}
+    "/calendar",
+    response_model=ActivityPage | CalendarSummaryPage,
+    responses={503: {"description": "数据库未配置"}},
 )
 def calendar(
     response: Response,
@@ -26,15 +28,23 @@ def calendar(
     start: date,
     end: date,
     undated: bool = False,
+    summary: bool = False,
     platform: str | None = None,
     limit: int = Query(100, ge=1, le=100),
     offset: int = Query(0, ge=0),
-) -> ActivityPage:
+) -> ActivityPage | CalendarSummaryPage:
     if start == date.min or end <= start or (end - start).days > 366:
         raise HTTPException(422, "Calendar window must span 1-366 days")
     response.headers["Cache-Control"] = "no-store"
     return calendar_page(
-        session, start, end, undated=undated, platform=platform, limit=limit, offset=offset
+        session,
+        start,
+        end,
+        undated=undated,
+        platform=platform,
+        limit=limit,
+        offset=offset,
+        summary=summary,
     )
 
 
