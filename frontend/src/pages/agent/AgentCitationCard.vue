@@ -10,8 +10,7 @@ defineProps<{ citation: AgentCitation }>();
   <div class="citation-card">
     <div class="citation-meta">
       <span class="citation-number">来源 {{ citation.rank }}</span>
-      <time v-if="citation.published_at" :datetime="citation.published_at">{{ new Date(citation.published_at).toLocaleDateString('zh-CN') }}</time>
-      <span v-else class="citation-platform">{{ citation.platform }}</span>
+      <span v-if="!citation.published_at" class="citation-platform">{{ citation.platform }}</span>
       <a v-if="safeSourceUrl(citation.source_url)" class="citation-link" :href="citation.source_url" target="_blank" rel="noopener noreferrer" :aria-label="`查看来源 ${citation.rank} 的原文`">原文 <span aria-hidden="true">↗</span></a>
     </div>
     <details v-if="citation.snippet?.trim() || citation.title">

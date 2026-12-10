@@ -66,9 +66,10 @@ export async function verifyAgentConversation() {
     emit(0, 'message_start', { message_id: crypto.randomUUID() });
     emit(0, 'delta', { text: '第一段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段', 'First delta was not rendered before completion');
-    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', snippet: '公开片段'.repeat(100), source_url: 'https://example.test/source' });
+    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', published_at: '2026-12-06T09:00:00+08:00', snippet: '公开片段'.repeat(100), source_url: 'https://example.test/source' });
     await waitFor(() => document.querySelector('#app .citation-link'), 'Citation was not rendered during streaming');
     const card = document.querySelector('#app .citation-card');
+    assert(!card.querySelector('.citation-meta time') && !card.querySelector('.citation-meta').textContent.includes('2026'), 'source header omits the publication date');
     const details = card.querySelector('details');
     assert(card.querySelector('.citation-number').textContent === '来源 1' && !details.open, 'numbered source starts collapsed');
     details.querySelector('summary').click();
