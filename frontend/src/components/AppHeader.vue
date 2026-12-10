@@ -2,6 +2,7 @@
 import { RouterLink } from 'vue-router';
 import AppIcon from './AppIcon.vue';
 import BalloonArt from '../pages/onboarding/BalloonArt.vue';
+import QuickAppearance from '../themes/QuickAppearance.vue';
 defineEmits(['notify']);
 </script>
 
@@ -12,8 +13,11 @@ defineEmits(['notify']);
       <span class="brand-word">LiveLife</span>
     </RouterLink>
     <span class="campus"><AppIcon name="pin" />燕园<AppIcon class="campus-caret" name="chevron" /></span>
-    <button class="icon-button notification-button" type="button" aria-label="消息通知" @click="$emit('notify')">
-      <AppIcon name="bell" />
-    </button>
+    <div class="header-actions">
+      <QuickAppearance />
+      <button class="icon-button notification-button" type="button" aria-label="消息通知" @click="$emit('notify')">
+        <AppIcon name="bell" />
+      </button>
+    </div>
   </header>
 </template>
