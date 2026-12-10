@@ -16,7 +16,7 @@ import { timeLabel } from './calendar/time';
 import AppIcon from '../components/AppIcon.vue';
 import ActivityDrawer from './map/ActivityDrawer.vue';
 import IndoorExplorer from './map/IndoorExplorer.vue';
-import { buildingIndoor, resolveIndoorLocation, indoorDisplayGroup } from './map/indoor';
+import { buildingIndoor, resolveIndoorLocation, indoorDisplayGroup, floorGeometryCount } from './map/indoor';
 import OsmAttribution from './map/OsmAttribution.vue';
 import mascot from '../assets/mascot.png';
 import campus from '../assets/maps/campus.json';
@@ -27,11 +27,17 @@ import { isWithinCampusLocationRange, normalizeHeading, orientationHeading, orie
 import { currentLocation, locationTrackingState, refreshCurrentLocation, restartLocationTracking } from '../platform/location-tracker';
 import { watchAndroidDeviceHeading } from '../platform/device-heading';
 import { profileFor } from './map/model-profiles.mjs';
+import { appearance } from '../themes/appearance';
+const PixelPlan = defineAsyncComponent(async () => {
+  try { return (await import('../themes/pixel/map/PixelPlan.vue')).default; }
+  catch { return (await import('./map/CampusPlan.vue')).default; }
+});
 const CampusScene = defineAsyncComponent(() => import('./map/CampusScene.vue'));
+const loadPixelScene = () => import('../themes/pixel/map/scene.mjs');
 const CampusPlan = defineAsyncComponent(() => import('./map/CampusPlan.vue'));
 const route = useRoute(), focusPoint = ref(null), routedActivity = ref(null);
 const restoredBrowse = mapBrowseContext.take(window.history.state?.position);
-const mode = ref('3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
+const mode = ref(appearance.value === 'pixel' ? '2d' : '3d'), search = ref(''), selected = ref(null), floor = ref(2), scene = ref(null), detail = ref(null);
 const selectedRoom = ref(null);
 watch([selected, floor], () => { selectedRoom.value = null; }, { flush: 'sync' });
 function selectFloor(value) { floor.value = value; selectedRoom.value = null; }
@@ -57,6 +63,7 @@ function onDrawerLayout({ occlusionHeight, expandedHeight }) {
   drawerExpandedHeight.value = expandedHeight;
 }
 const planView = ref(null), sceneView = ref(null);
+watch(appearance, () => { if (mode.value === '2d') planView.value = scene.value?.getView() || planView.value; }, { flush: 'sync' });
 let drawerBeforeSelection = null, latestOrientation = null, latestNativeHeading = null, latestWebSensorHeading = null, deviceHeadingFrame = 0;
 let stopNativeHeading = null, headingListenerGeneration = 0;
 let centerAfterNextLocation = false;
@@ -74,6 +81,8 @@ const buildingWalk = computed(() => {
   const building = nearbyBuildings.value.find(item => item.id === selected.value);
   return building ? `直线距离约 ${Math.round(building.distance)} 米` : '建筑位置见地图';
 });
+const canExpandPixelPlan = computed(() => mode.value === '2d' && appearance.value === 'pixel' && !currentBuilding.value?.scenic
+  && currentBuilding.value?.indoor && floorGeometryCount(currentBuilding.value.indoor) > 0);
 const results = computed(() => {
   const value = search.value.trim().toLowerCase();
   if (!value) return [];
@@ -422,10 +431,11 @@ const mapActivities = computed(() => matchedActivities.value.map(item => {
   <section id="page-title" class="map-page" aria-label="燕园活动探索" tabindex="-1">
     <div class="map-rule" aria-hidden="true"></div>
     <div class="map-stage" :class="{ 'building-focus': selected, 'plan-mode': mode === '2d' }" :style="{ '--drawer-occlusion': `${drawerOcclusion}px` }">
-        <CampusScene v-if="mode === '3d'" ref="scene" :starting-view="sceneView" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
-        <CampusPlan v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
+        <CampusScene v-if="mode === '3d'" ref="scene" :load-presentation="appearance === 'pixel' ? loadPixelScene : null" :starting-view="sceneView" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :nearby-buildings="nearbyBuildings" :selected="selected" :floor="floor" :room="selectedRoom" :activities="mapActivities" @select="select" @floor="selectFloor" @room="selectRoom" />
+        <component :is="appearance === 'pixel' ? PixelPlan : CampusPlan" v-else ref="scene" :focus-inset="mapFocusInset" :focus-point="focusPoint" :device-location="deviceLocation" :selected="selected" :activities="mapActivities" :starting-view="planView" @select="select" />
         <span v-if="mode === '3d'" class="campus-caption">北京大学 · 燕园</span><p v-if="locationHint" class="location-note" role="status">{{ locationHint }}</p>
-        <div class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
+        <button v-if="canExpandPixelPlan" v-sketch type="button" class="map-floor-action sketch sketch-white" @click="setMode('3d')">展开楼层</button>
+        <div v-else class="map-hint">{{ routedActivity ? `${routedActivity.title}${focusPoint ? ' · 地点示意' : ` · ${floor}F`}` : mode === '2d' ? selected ? '俯视建筑 · 下方查看活动与室内资料' : '点建筑查看活动 · 拖动平移 · 双指缩放' : currentBuilding?.scenic ? '拖动环绕博雅塔 · 缩小看看未名湖' : selected ? '点楼层查看已登记信息 · 拖动查看另一侧' : '点建筑，查看活动与室内资料' }}</div>
       <OsmAttribution v-if="mapAttributionVisible" class="map-attribution" />
       <div class="map-overlay">
       <div class="map-search-wrap">

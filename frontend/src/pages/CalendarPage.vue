@@ -26,6 +26,7 @@ import AppIcon from '../components/AppIcon.vue';
 import FavoriteButton from '../components/FavoriteButton.vue';
 import CalendarIcon from './calendar/CalendarIcon.vue';
 import PencilSwatch from './calendar/PencilSwatch.vue';
+import { appearance } from '../themes/appearance';
 import {
   HOURS,
   addDays,
@@ -194,7 +195,10 @@ function dayPencil(key) {
             >{{ cell.day }}</span>
             <span v-else class="day-num">{{ cell.day }}</span>
             <span class="dots" aria-hidden="true">
-              <PencilSwatch v-for="item in marks(cell.key)" :key="item.id" :pencil="item.pencil" />
+              <template v-for="item in marks(cell.key)" :key="item.id">
+                <span v-if="appearance === 'pixel'" class="swatch pixel-swatch" :data-color="item.pencil"></span>
+                <PencilSwatch v-else :pencil="item.pencil" />
+              </template>
             </span>
           </button>
         </div>
