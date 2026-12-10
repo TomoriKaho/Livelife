@@ -119,8 +119,18 @@ export async function verifyAgentConversation() {
     await waitFor(() => quota().textContent.includes('93.5%'), 'In-flight reservation did not load');
     emit(0, 'delta', { text: '第一段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段', 'First delta was not rendered before completion');
-    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', snippet: '公开片段', source_url: 'https://example.test/source' });
+    const excerpt = '公开片段'.repeat(100) + '\n\nOBJ 文件 🎬';
+    const importedExcerpt = '\uFFFC\n  \uFFFC\uFFFC  \r\n' + excerpt.replace('OBJ 文件', 'OBJ\uFFFC文件') + '\n\uFFFC';
+    emit(0, 'citation', { information_id: crypto.randomUUID(), rank: 1, title: '测试来源', platform: 'test', published_at: '2026-12-06T09:00:00+08:00', snippet: importedExcerpt, source_url: 'https://example.test/source' });
     await waitFor(() => document.querySelector('#app .citation-link'), 'Citation was not rendered during streaming');
+    const card = document.querySelector('#app .citation-card');
+    assert(!card.querySelector('.citation-meta time') && !card.querySelector('.citation-meta').textContent.includes('2026'), 'source header omits the publication date');
+    const details = card.querySelector('details');
+    assert(card.querySelector('.citation-number').textContent === '来源 1' && !details.open, 'numbered source starts collapsed');
+    details.querySelector('summary').click();
+    assert(details.open && card.querySelector('.citation-snippet').textContent === excerpt, 'excerpt omits object placeholders and preserves paragraphs, literal OBJ and emoji');
+    details.querySelector('summary').click();
+    assert(!details.open && card.querySelector('.citation-link').href === 'https://example.test/source', 'source closes and retains its original link');
     const event = { rank: 2, resource_type: 'activity', information_id: crypto.randomUUID(),
       title: '讲座', platform: 'test', snippet: '回答时的证据', source_url: null };
     const citations = [event,
@@ -134,8 +144,8 @@ export async function verifyAgentConversation() {
     const actions = cards().map(card => [...card.querySelectorAll('a')].map(link => link.dataset.action || 'source').join(','));
     assert(actions.join('|') === 'source|detail|||detail|detail,map',
       'old records, articles, unsafe URLs, invalid IDs and unmapped places expose only verified links');
-    emit(0, 'delta', { text: '第二段' });
-    await waitFor(() => bubbles()[0]?.textContent === '第一段第二段', 'Second delta was not rendered before completion');
+    emit(0, 'delta', { text: '第二段[S1]，格式示例 `[S1]`' });
+    await waitFor(() => bubbles()[0]?.textContent === '第一段第二段〔来源 1〕，格式示例 `[S1]`', 'Inline reference did not match its source card');
     results.push('text and citations update incrementally before done');
     balance = 958; reserved = 0;
     emit(0, 'usage', { input_tokens: 30, output_tokens: 12, estimated: false });

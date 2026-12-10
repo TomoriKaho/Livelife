@@ -13,7 +13,13 @@ from app.core.config import get_agent_settings
 from app.db.models.accounts import User
 from app.db.session import Database
 from app.services.accounts.auth import TEST_USER_ID, authenticated_user
-from app.services.agent.llm import AgentModelError, estimate_input_tokens, stream_completion
+from app.services.agent.citations import CitationStream
+from app.services.agent.llm import (
+    AgentModelError,
+    FullTextRequest,
+    estimate_input_tokens,
+    stream_completion,
+)
 from app.services.agent.schemas import (
     AgentLimitResponse,
     AgentQuotaResponse,
@@ -28,6 +34,7 @@ from app.services.agent.schemas import (
 )
 from app.services.agent.service import (
     AgentError,
+    begin_fulltext_round,
     begin_request,
     close_session,
     create_session,
@@ -55,6 +62,9 @@ def _agent_user(
 
 
 router = APIRouter(prefix="/agent", tags=["agent"])
+
+# Keep idle streams below the preview gateway's 30-second upstream read timeout.
+SSE_HEARTBEAT_SECONDS = 10
 
 
 def _factory(request: Request):
@@ -216,6 +226,7 @@ async def send_message(
             content=payload.content,
             client_request_id=payload.client_request_id,
             ip=_client_ip(request),
+            browsing_campus=payload.browsing_campus,
             location=payload.location.model_dump() if payload.location else None,
         )
     except AgentError as error:
@@ -248,34 +259,81 @@ async def send_message(
         estimated = True
         finalized = False
         yield _sse("message_start", {"message_id": assistant["id"], "request_id": request_id})
-        for citation in assistant["citations"]:
-            yield _sse("citation", citation)
-
+        citations = []
+        cited_ranks = set()
         try:
-            if not state["sources"] and not settings.llm_configured:
+            sources = state["sources"]
+            if not sources and not settings.llm_configured:
                 answer = "我目前没有找到足够的公开资料来回答这个问题。"
                 yield _sse("delta", {"text": answer})
             elif not settings.llm_configured:
                 raise AgentModelError("model_not_configured")
             else:
-                async with aclosing(
-                    stream_completion(settings, history=state["history"], sources=state["sources"])
-                ) as completion:
-                    async for text, usage in completion:
-                        if text:
-                            answer += text
-                            yield _sse("delta", {"text": text})
-                        if usage:
-                            input_tokens = usage["input_tokens"]
-                            output_tokens = usage["output_tokens"]
-                            estimated = False
+                estimated = False
+                for round_number in (1, 2):
+                    options = {} if round_number == 1 else {"allow_fulltext": False}
+                    fulltext = None
+                    usage = None
+                    evidence = CitationStream(sources, prefix=answer)
+                    round_chars = 0
+                    try:
+                        async with aclosing(
+                            stream_completion(
+                                settings, history=state["history"], sources=sources, **options
+                            )
+                        ) as completion:
+                            async for item, reported_usage in completion:
+                                if reported_usage is not None:
+                                    usage = reported_usage
+                                if isinstance(item, FullTextRequest):
+                                    fulltext = item
+                                elif item:
+                                    round_chars += len(item)
+                                    delta, used = evidence.feed(item)
+                                    answer += delta
+                                    new_cards = []
+                                    for source in used:
+                                        if source.rank not in cited_ranks:
+                                            cited_ranks.add(source.rank)
+                                            new_cards.append(source.citation(source.rank))
+                                    citations.extend(new_cards)
+                                    if delta:
+                                        yield _sse("delta", {"text": delta})
+                                    for card in new_cards:
+                                        yield _sse("citation", card)
+                            trailing, _ = evidence.feed("", final=True)
+                            if trailing:
+                                answer += trailing
+                                yield _sse("delta", {"text": trailing})
+                    finally:
+                        if usage is None:
+                            estimated = True
+                            input_tokens += estimate_input_tokens(
+                                settings, history=state["history"], sources=sources, **options
+                            )
+                            output_tokens += (
+                                round_chars + (len(str(fulltext.ranks)) if fulltext else 0)
+                            ) // 4
+                        else:
+                            input_tokens += usage["input_tokens"]
+                            output_tokens += usage["output_tokens"]
+                    if fulltext is None:
+                        break
+                    if not still_authenticated():
+                        raise AgentError("authentication_required", 401)
+                    sources = begin_fulltext_round(
+                        factory, settings, state, fulltext.ranks, input_tokens + output_tokens
+                    )
+                    if answer:
+                        answer += "\n\n"
+                        yield _sse("delta", {"text": "\n\n"})
+                    if not sources:
+                        notice = "目前无法读取所需的公开资料来核实这个问题。"
+                        answer += notice
+                        yield _sse("delta", {"text": notice})
+                        break
                 if not answer.strip():
                     raise AgentModelError("model_empty_response")
-                if estimated:
-                    input_tokens = estimate_input_tokens(
-                        settings, history=state["history"], sources=state["sources"]
-                    )
-                    output_tokens = len(answer) // 4
 
             finish_request(
                 factory,
@@ -284,6 +342,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="completed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -299,8 +358,8 @@ async def send_message(
                 },
             )
             yield _sse("done", {"message_id": assistant["id"], "status": "completed"})
-        except AgentModelError as error:
-            code = str(error)
+        except (AgentModelError, AgentError) as error:
+            code = error.code if isinstance(error, AgentError) else str(error)
             finish_request(
                 factory,
                 settings,
@@ -308,6 +367,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="failed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -315,7 +375,7 @@ async def send_message(
                 error_code=code,
             )
             finalized = True
-            yield _sse("error", {"code": code, "retryable": True})
+            yield _sse("error", {"code": code, "retryable": code != "authentication_required"})
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -326,6 +386,7 @@ async def send_message(
                 user_id=user.id,
                 request_id=request_id,
                 answer=answer,
+                citations=citations,
                 status="failed",
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -344,6 +405,7 @@ async def send_message(
                         user_id=user.id,
                         request_id=request_id,
                         answer=answer,
+                        citations=citations,
                         status="failed" if timed_out else "cancelled",
                         input_tokens=input_tokens,
                         output_tokens=output_tokens,
@@ -362,7 +424,9 @@ async def send_message(
 
     async def guarded_events() -> AsyncIterator[str]:
         nonlocal timed_out
-        deadline = asyncio.get_running_loop().time() + settings.llm_timeout_seconds
+        loop = asyncio.get_running_loop()
+        last_write = loop.time()
+        deadline = last_write + settings.llm_timeout_seconds
         stream = events()
         pending = None
 
@@ -397,7 +461,7 @@ async def send_message(
         watchdog = asyncio.create_task(deadline_watchdog())
         try:
             while True:
-                remaining = deadline - asyncio.get_running_loop().time()
+                remaining = deadline - loop.time()
                 if timed_out or remaining <= 0:
                     timed_out = True
                     yield _sse("error", {"code": "model_timeout", "retryable": True})
@@ -408,11 +472,18 @@ async def send_message(
                 if pending is None:
                     pending = asyncio.create_task(anext(stream))
                 done, _ = await asyncio.wait({pending}, timeout=min(1, remaining))
-                if not done or timed_out:
+                if timed_out:
+                    continue
+                if not done and loop.time() - last_write < SSE_HEARTBEAT_SECONDS:
                     continue
                 if not still_authenticated():
                     yield _sse("error", {"code": "authentication_required", "retryable": False})
                     return
+                last_write = loop.time()
+                if not done:
+                    # SSE comments keep the connection open without advancing the model iterator.
+                    yield ": keep-alive\n\n"
+                    continue
                 try:
                     event = pending.result()
                 except StopAsyncIteration:

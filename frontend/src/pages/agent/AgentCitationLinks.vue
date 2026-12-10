@@ -15,7 +15,7 @@ const mapRoute = computed(() => activityMapRoute(activityId.value, props.citatio
   <div class="citation-actions">
     <RouterLink v-if="activityId" :to="activityDetailRoute({ id: activityId })" data-action="detail" @click="emit('navigate', $event)">查看活动</RouterLink>
     <RouterLink v-if="mapRoute" :to="mapRoute" data-action="map" @click="emit('navigate', $event)">在地图查看</RouterLink>
-    <a v-if="safeSource(citation.source_url)" class="citation-link" :href="citation.source_url" target="_blank" rel="noopener noreferrer">原文 ↗</a>
+    <a v-if="safeSource(citation.source_url)" class="citation-link" :aria-label="`查看来源 ${citation.rank} 的原文`" :href="citation.source_url" target="_blank" rel="noopener noreferrer">原文 ↗</a>
     <small v-else>暂无可用原文</small>
   </div>
 </template>

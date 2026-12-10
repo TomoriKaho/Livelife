@@ -9,16 +9,19 @@ from uuid import UUID
 
 from sqlalchemy import Float, case, cast, func, literal, or_, select
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.db.models import (
     ActivityRecord,
+    ActivitySource,
     InformationRecord,
     MapPlaceRecord,
     RetrievalChunk,
     RetrievalState,
+    SourceArticle,
 )
 from app.db.vector import Vector
+from app.services.agent.citations import citation_markers
 from app.services.agent.schemas import CitationResourceType
 from app.services.content.activities import public_activity_clause
 from app.services.retrieval.chunks import context_header, split_record
@@ -42,6 +45,9 @@ class RetrievedInformation:
     content: str
     score: float
     activity_status: str = "scheduled"
+    rank: int = 0
+    view: str = "片段"
+    revision: int | None = None
     resource_type: CitationResourceType = "unknown"
     map_building_id: str | None = None
 
@@ -138,8 +144,10 @@ def _keyword_candidates(session, question, query, pinned_ids):
     ):
         for term in terms:
             score += case((column.icontains(term, autoescape=True), weight), else_=0)
+    priority = []
     if pinned_ids:
-        score += case((InformationRecord.id.in_(pinned_ids), 30), else_=0)
+        priority.append(InformationRecord.id.in_(pinned_ids).desc())
+        score += case((InformationRecord.id.in_(pinned_ids), 1), else_=0)
     if query.structured and not terms:
         score += 1
     coverage = literal(0)
@@ -164,9 +172,10 @@ def _keyword_candidates(session, question, query, pinned_ids):
         else literal(True)
     )
     rows = session.execute(
-        select(InformationRecord, score.label("keyword_score"))
+        select(InformationRecord, score.label("keyword_score"), RetrievalState.revision)
+        .join(RetrievalState, RetrievalState.information_id == InformationRecord.id)
         .where(InformationRecord.available.is_(True), query.clause, score > 0, eligible)
-        .order_by(score.desc(), InformationRecord.id)
+        .order_by(*priority, score.desc(), InformationRecord.id)
         .limit(64)
         .execution_options(populate_existing=True)
     ).all()
@@ -186,6 +195,7 @@ def _vector_candidates(session, query, vector, settings):
         select(
             c.information_id,
             c.body,
+            c.revision,
             distance.label("distance"),
             func.row_number()
             .over(partition_by=c.information_id, order_by=(distance, c.ordinal))
@@ -204,7 +214,7 @@ def _vector_candidates(session, query, vector, settings):
         .subquery()
     )
     return session.execute(
-        select(InformationRecord, ranked.c.body, ranked.c.distance)
+        select(InformationRecord, ranked.c.body, ranked.c.distance, ranked.c.revision)
         .join(ranked, ranked.c.information_id == InformationRecord.id)
         .where(ranked.c.chunk_rank == 1, ranked.c.distance <= 1 - settings.min_similarity)
         .order_by(ranked.c.distance, InformationRecord.id)
@@ -261,7 +271,7 @@ def search_information(
             diagnostics.update(mode="keyword", reason=code)
             logger.warning("retrieval_degraded mode=keyword reason=%s", code)
     combined = {}
-    for rank, (row, lexical_score) in enumerate(keyword, 1):
+    for rank, (row, lexical_score, revision) in enumerate(keyword, 1):
         chunks = split_record(row, settings)
         best = max(
             chunks, key=lambda chunk: sum(t in chunk.body.casefold() for t in terms), default=None
@@ -271,13 +281,15 @@ def search_information(
             best.body if best else row.content[: settings.chunk_chars],
             1 / (60 + rank),
             lexical_score,
+            revision,
         ]
-    for rank, (row, body, distance) in enumerate(vectors, 1):
+    for rank, (row, body, distance, revision) in enumerate(vectors, 1):
         if row.id in combined:
             combined[row.id][1] = body
             combined[row.id][2] += 1 / (60 + rank)
+            combined[row.id][4] = revision
         else:
-            combined[row.id] = [row, body, 1 / (60 + rank), 0]
+            combined[row.id] = [row, body, 1 / (60 + rank), 0, revision]
     # Explicit follow-up records remain preferred, but cannot bypass fresh filters.
     ordered = sorted(
         combined.values(),
@@ -286,40 +298,124 @@ def search_information(
     selected = ordered[:limit]
     if not selected:
         return ()
+    buildings = _activity_buildings(session, [row.id for row, *_ in selected])
+    return tuple(
+        _source(
+            row,
+            _evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
+            rank=rank,
+            score=score,
+            revision=revision,
+            buildings=buildings,
+        )
+        for rank, (row, body, score, _, revision) in enumerate(selected, 1)
+    )
+
+
+def _activity_buildings(session, identities):
     # Resolve only the final candidates, using the same visibility rules as public detail.
-    buildings = dict(
+    return dict(
         session.execute(
             select(InformationRecord.id, MapPlaceRecord.building_id)
             .outerjoin(ActivityRecord, ActivityRecord.id == InformationRecord.id)
             .outerjoin(MapPlaceRecord, MapPlaceRecord.id == InformationRecord.place_id)
             .where(
-                InformationRecord.id.in_([row.id for row, *_ in selected]),
+                InformationRecord.id.in_(identities),
                 InformationRecord.record_kind.in_(("legacy", "activity")),
                 public_activity_clause(),
             )
         ).all()
     )
-    return tuple(
-        RetrievedInformation(
-            id=row.id,
-            title=row.title,
-            source_url=row.source_url,
-            platform=row.platform,
-            source_id=row.source_id,
-            published_at=row.published_at,
-            activity_location=row.activity_location,
-            activity_start_at=row.activity_start_at,
-            activity_end_at=row.activity_end_at,
-            registration_deadline_at=row.registration_deadline_at,
-            content=_evidence_body(row, body, settings) + "\n资料背景:\n" + context_header(row),
-            score=score,
-            activity_status=row.activity_status,
-            resource_type="activity"
-            if row.id in buildings
-            else "article"
-            if row.record_kind == "article"
-            else "unknown",
-            map_building_id=buildings.get(row.id),
-        )
-        for row, body, score, _ in selected
+
+
+def _source(row, content, *, buildings, rank, score, view="片段", revision=None):
+    return RetrievedInformation(
+        id=row.id,
+        title=row.title,
+        source_url=row.source_url,
+        platform=row.platform,
+        source_id=row.source_id,
+        published_at=row.published_at,
+        activity_location=row.activity_location,
+        activity_start_at=row.activity_start_at,
+        activity_end_at=row.activity_end_at,
+        registration_deadline_at=row.registration_deadline_at,
+        activity_status=row.activity_status,
+        resource_type="activity"
+        if row.id in buildings
+        else "article"
+        if row.record_kind == "article"
+        else "unknown",
+        map_building_id=buildings.get(row.id),
+        content=content,
+        score=score,
+        rank=rank,
+        view=view,
+        revision=revision,
     )
+
+
+def read_fulltext(session, sources, ranks, *, question, now, pinned, retain_snippets=False):
+    """Resolve only offered ranks, using the same turn's public-record constraints."""
+    selected = {s.id: s for s in sources if s.rank in ranks}
+    query = constraints(session, question, now, reference_ids=pinned)
+    parent = aliased(InformationRecord)
+    rows = session.execute(
+        select(InformationRecord, parent.content)
+        .outerjoin(
+            ActivityRecord,
+            (ActivityRecord.id == InformationRecord.id) & ActivityRecord.available.is_(True),
+        )
+        .outerjoin(
+            ActivitySource,
+            (ActivitySource.activity_id == ActivityRecord.id) & ActivitySource.active.is_(True),
+        )
+        .outerjoin(SourceArticle, SourceArticle.id == ActivitySource.article_id)
+        .outerjoin(parent, (parent.id == SourceArticle.information_id) & parent.available.is_(True))
+        .where(
+            InformationRecord.id.in_(selected), InformationRecord.available.is_(True), query.clause
+        )
+        .order_by(SourceArticle.id)
+    )
+    buildings = _activity_buildings(session, list(selected))
+    result = {}
+    for row, article_body in rows:
+        original = selected[row.id]
+        if row.record_kind == "activity":
+            if article_body is None or original.rank in result:
+                continue
+            body = (
+                "本场活动资料：\n"
+                + row.content
+                + "\n来源文章全文（注意区分场次）：\n"
+                + article_body
+            )
+        else:
+            body = row.content
+        result[original.rank] = _source(
+            row, body, buildings=buildings, rank=original.rank, score=original.score, view="全文"
+        )
+    full = tuple(result[rank] for rank in ranks if rank in result)
+    others = [s for s in sources if s.rank not in ranks]
+    if not full or not retain_snippets or not others:
+        return full
+
+    # Reuse only snippets from the same public revision. Do not load their full bodies.
+    revisions = dict(
+        session.execute(
+            select(InformationRecord.id, RetrievalState.revision)
+            .join(RetrievalState, RetrievalState.information_id == InformationRecord.id)
+            .where(
+                InformationRecord.id.in_([s.id for s in others]),
+                InformationRecord.available.is_(True),
+                query.clause,
+            )
+        ).all()
+    )
+    return full + tuple(s for s in others if s.id in revisions and revisions[s.id] == s.revision)
+
+
+def cited_snapshots(answer, candidates):
+    """Preserve original ranks, including sparse historic citation lists."""
+    ranks = {int(token[1]) for token in citation_markers(answer)}
+    return [c for n, c in enumerate(candidates, 1) if c.get("rank", n) in ranks]
