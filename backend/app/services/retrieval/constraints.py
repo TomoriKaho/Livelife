@@ -51,6 +51,14 @@ def _event_day(text: str, local: datetime) -> tuple[date | None, bool]:
     return (next(iter(days)) if len(days) == 1 else None), len(days) > 1
 
 
+# Participation can refer to a past notice. A separate request for live events stays strict.
+PARTICIPATION = re.compile(
+    r"(?:现在|此刻)(?:(?:还)?(?:能否|能不能|可不可以|可以|能|来得及|有机会)"
+    r"(?:再|去)?(?:参加|报名|入场|赶上|听)|(?:去|赶过去|过去)(?:还)?"
+    r"(?:赶得上|来得及|听得到|能听到|能参加|能入场))"
+)
+
+
 def constraints(
     session, question: str, now: datetime | None = None, *, reference_ids: tuple = ()
 ) -> QueryConstraints:
@@ -66,12 +74,7 @@ def constraints(
     if day is not None or invalid_day or reference_ids:
         # A dated event plus a participation question needs the event notice first.
         # Only consume this bounded intent; another ongoing request stays strict.
-        time_text, count = re.subn(
-            r"(?:现在|此刻)(?:还)?(?:能否|能不能|可不可以|可以|能|来得及|有机会)"
-            r"(?:再|去)?(?:参加|报名|入场|赶上|听)",
-            "",
-            time_text,
-        )
+        time_text, count = PARTICIPATION.subn("", time_text)
         participation = bool(count)
     if participation and reference_ids:
         # Only re-read the referenced events; never broaden a current-state question

@@ -134,8 +134,10 @@ def _keyword_candidates(session, question, query, pinned_ids):
     ):
         for term in terms:
             score += case((column.icontains(term, autoescape=True), weight), else_=0)
+    priority = []
     if pinned_ids:
-        score += case((InformationRecord.id.in_(pinned_ids), 30), else_=0)
+        priority.append(InformationRecord.id.in_(pinned_ids).desc())
+        score += case((InformationRecord.id.in_(pinned_ids), 1), else_=0)
     if query.structured and not terms:
         score += 1
     coverage = literal(0)
@@ -163,7 +165,7 @@ def _keyword_candidates(session, question, query, pinned_ids):
         select(InformationRecord, score.label("keyword_score"), RetrievalState.revision)
         .join(RetrievalState, RetrievalState.information_id == InformationRecord.id)
         .where(InformationRecord.available.is_(True), query.clause, score > 0, eligible)
-        .order_by(score.desc(), InformationRecord.id)
+        .order_by(*priority, score.desc(), InformationRecord.id)
         .limit(64)
         .execution_options(populate_existing=True)
     ).all()

@@ -51,6 +51,9 @@ def anyio_backend():
         "有回放吗？",
         "这个活动明天晚上能去吗？",
         "前者呢？",
+        "那次放映的是什么片？几点开始，在哪间教室？",
+        "这篇提到的报名入口在哪？",
+        "那我现在赶过去还听得到吗？",
     ],
 )
 def test_follow_up_reuses_cited_originals_not_unused_candidates(question):
@@ -71,6 +74,27 @@ def test_follow_up_reuses_cited_originals_not_unused_candidates(question):
     assert "古琴传承讲座" in query and question in query
     assert "无关音乐会" not in query
     assert "古琴讲座在哪里" in history[0]["content"]
+
+
+def test_follow_up_pins_only_the_latest_cited_task():
+    old, current = uuid4(), uuid4()
+    messages = []
+    for title, identity in [("老放映会", old), ("新放映会", current)]:
+        messages.extend(
+            [
+                {"role": "user", "content": title},
+                {
+                    "role": "assistant",
+                    "content": title + "[S1]",
+                    "citations": [{"rank": 1, "title": title, "information_id": str(identity)}],
+                },
+            ]
+        )
+        if identity == old:
+            messages.extend([{"role": "user", "content": "嗯"}] * 8)
+    _, query, pinned = conversation_context(messages, "那次放映呢？", datetime.now(UTC))
+    assert pinned == (current,)
+    assert "新放映会" in query and "老放映会" not in query
 
 
 def test_new_topic_and_independent_question_do_not_reuse_old_sources():

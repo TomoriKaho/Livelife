@@ -290,7 +290,11 @@ def test_follow_up_rereads_past_notice_without_relaxing_new_time_or_room(databas
     for mode in modes:
         config = RetrievalSettings(mode=mode, dimensions=3)
         with database() as session:
-            for question in ("那现在还能参加吗？", "这个讲座现在还有机会参加吗？"):
+            for question in (
+                "那现在还能参加吗？",
+                "这个讲座现在还有机会参加吗？",
+                "那我现在赶过去还听得到吗？",
+            ):
                 _, query, pinned = conversation_context(messages, question, NOW)
                 diagnostics = {}
                 rows = search_information(
