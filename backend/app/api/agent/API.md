@@ -55,11 +55,15 @@ API 前缀为 `/agent`。所有端点（包括创建）必须携带账户接口�
 | 事件 | 数据 | 含义 |
 | --- | --- | --- |
 | `message_start` | `message_id`, `request_id` | 创建回答消息 |
-| `citation` | `rank`, `information_id`, `title`, `source_url`, `platform`, `source_id`, `published_at`, `activity_location`, `activity_start_at`, `activity_end_at`, `registration_deadline_at`, `snippet` | 正文首次用本轮资料中可核对的引文标注 `[S编号]` 后发送快照，每个编号一次 |
+| `citation` | `rank`, `information_id`, `resource_type`, `map_building_id`, `title`, `source_url`, `platform`, `source_id`, `published_at`, `activity_location`, `activity_start_at`, `activity_end_at`, `registration_deadline_at`, `snippet` | 正文首次用本轮资料中可核对的引文标注 `[S编号]` 后发送快照，每个编号一次 |
 | `delta` | `text` | 新增回答文本 |
 | `usage` | `input_tokens`, `output_tokens`, `estimated` | 本次用量；缺少模型 usage 时按实际发送的消息内容字符数估算 |
 | `done` | `message_id`, `status` | 正常完成 |
 | `error` | `code`, `retryable` | 模型流或服务异常 |
+
+引用是回答时的快照。服务端按公开活动详情的可见性校验同一 `information_id`，可读取的活动标为 `resource_type="activity"`，独立来源文章标为 `article`，其余为 `unknown`。活动的 `map_building_id` 为当时关联的地图建筑 ID，地点未解析时为 null。旧快照缺少这两个字段时按 unknown 和 null 处理。新字段随 SSE、会话历史和同请求重放传递，无需迁移旧消息。
+
+点活动入口时由[公开活动详情](../content_feed/API.md#活动列表与详情)重新读取同一 UUID 的当前状态。取消和改期显示当前事实，404 表示活动不可用；标题、摘录、安全原文链接及历史回答仍按当时的快照展示。站内操作仅来自结构化字段，模型输出仅作文本展示。收藏由用户在活动页面主动操作，沿用[账号收藏接口](../favorites/API.md)。
 
 同一 `client_request_id` 标识同一逻辑提问请求：若已完成（`status="completed"`），服务端直接流式重放已保存的回答、来源引用与用量，不再次调用上游模型、也不重复扣减额度；若仍在有效租约内运行（`status="pending"`），返回 `409 request_in_progress`；若前次请求处于 `failed` 或 `cancelled`（含过期租约自动回收为 `failed`），则在核验并发与额度后原地更新同一对用户/助手消息重新发起生成，不产生重复消息记录；若同一 `client_request_id` 提交不同问题文本，返回 `409 request_conflict`。最终回答的上游模型流必须收到协议结束信号 `data: [DONE]` 且 `finish_reason` 为 `"stop"`（兼容省略 `finish_reason` 的网关）并产生非空文本才记为 `completed`；未收到 `[DONE]` 的异常 EOF（`model_incomplete_stream`）、达到输出上限 `finish_reason="length"`（`model_length_limit`）、内容过滤 `finish_reason="content_filter"`（`model_content_filtered`）、流内错误帧或超时均保留已收到的部分文本、持久化为 `failed`（消息响应含可选 `error_code`）并发送 `error` 终态事件，不会误标为完成。模型已配置时，即使本轮没有检索到来源，也会将问题和有限历史交给模型，以支持问候、能力介绍和澄清；校园事实仍必须由本轮新检索到的公开记录支撑。历史对话仅用于理解指代和上下文，不能作为事实证据或沿用旧来源。若模型未配置且没有检索来源，返回“我目前没有找到足够的公开资料来回答这个问题。”。
 
@@ -71,10 +75,23 @@ API 前缀为 `/agent`。所有端点（包括创建）必须携带账户接口�
 
 删除当前账户拥有的会话和其中的消息、来源；用户用量不删除、不返还。仍有活动请求时返回 429，先结束请求再关闭。
 
+## 本人每日额度
+
+`GET /agent/quota` 只读取当前 Bearer 账号的额度。无需会话 ID，不接受用于选择账号的标识。账号验证沿用本模块的 401/403，数据库不可用沿用 503。成功响应带 `Cache-Control: no-store`。
+
+```json
+{"limit":100000,"used":1200,"reserved":800,"remaining":98000,"reset_at":"2026-12-09T00:00:00Z"}
+```
+
+这些整数以 token 为单位。所有会话和设备共享同一份服务端账本。`used` 为当前 UTC 日已结算额，`reserved` 为尚待结算的预留额，`remaining` 取零和 `limit - used - reserved` 中的较大者。下一 UTC 日起舍弃旧日已用额，未结算预留继续占用。租约到期仍保留预留，直至既有回收流程将其结算。查询读取一次账本快照，无历史行时已用和预留为零，不创建账本、不触发回收。每次发送仍按当时额度及完整请求预留量决定能否接受。
+
+已完成助手消息在历史与幂等重放中沿用 SSE `usage` 三个字段。历史消息的可空 `usage` 对象为本次输入、输出及是否由系统估算，来源缺失时为 null。失败、取消、结算到期的扣额按保守预留规则进入账号账本，不能从消息显示的用量累加推算余额。
+
 ## 限制与错误
 
 - 默认每用户 5 次/分钟、每用户最多 1 个活跃请求（跨会话、跨登录令牌共用）；默认每来源 IP 30 次/小时；每用户 UTC 日 token 上限默认 100,000。频率和 token 上限可由后端环境变量覆盖。
-- 超频、并发或 token 额度用尽返回 `429` 和 `detail.code`；适用时带 `Retry-After`。
+- 创建会话或发送提问触及固定窗口限制时，返回 HTTP 429 和 `detail.reset_at`（带时区的 UTC 时间）。`user_rate_limited` 对应账号的下一 UTC 整分钟，`token_quota_exceeded` 对应下一 UTC 日 00:00，`ip_rate_limited` 对应来源 IP 的下一 UTC 整点。响应头 `Retry-After` 为到窗口结束的剩余秒数，向上取整。并发占用 `user_request_in_progress` 沿用短暂重试提示，不含固定窗口结束时间。
+- 例如服务端在 `2026-12-31T23:58:58.700Z` 判定本次预留超出当日可用额度，返回 `{"detail":{"code":"token_quota_exceeded","reset_at":"2027-01-01T00:00:00+00:00"}}` 和 `Retry-After: 62`。窗口重置后仍会按本次预留量和其他限制重新判断。旧客户端可继续仅处理错误码。
 - 账户凭证缺失、撤销、过期或账户删除返回 401 和 `WWW-Authenticate: Bearer`；共享测试账号返回 403。兼容 header 端点凭据缺失返回 401 `session_token_required`、错误 token 返回 401 `invalid_session`；路径 ID 端点不存在或不属本人返回 404 `session_not_found`。新会话没有时间过期；仅兼容显式过期的旧记录返回 404 `session_expired`。问题过长返回 413；未配置数据库或会话密钥返回 503。
 - IP 限流使用 Uvicorn 可信代理解析后的连接地址，再保存 HMAC 摘要；应用不直接信任请求中的 `X-Forwarded-For` 字符串。
 - 混合检索在调用编码模型前原子计入一次 IP 请求，超限时不调用编码服务；随后正常准入不重复计数。已尝试编码但后续准入失败时，该次 IP 计数不退还。已完成回答的幂等重放不重复编码，仍受 IP 限流约束。

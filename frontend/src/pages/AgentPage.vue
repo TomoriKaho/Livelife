@@ -1,4 +1,9 @@
 <script>
+import { createBrowseContext } from './map/browse-context';
+import { onAuthSessionChange } from '../api/auth';
+
+const citationReturn = createBrowseContext();
+onAuthSessionChange(citationReturn.clear);
 export const pageMeta = {
   key: 'agent', id: 'D-06', title: 'LiLi 智能助手', placeholder: 'Agent 对话页',
   label: 'AGENT', eyebrow: '', icon: 'agent', accent: 'lavender', nav: 'agent',
@@ -15,6 +20,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { loadAgentSession, rateAgentMessage, sendAgentMessage, listAgentSessions, createAgentSession, closeAgentSession, loadAgentMessages, selectAgentSession, selectAgentDraft, pinAgentSession } from '../api/agent';
 import AgentIcon from './agent/AgentIcon.vue';
 import AgentCitationCard from './agent/AgentCitationCard.vue';
+import AgentQuota from './agent/AgentQuota.vue';
 import LiLiAvatar from './agent/LiLiAvatar.vue';
 import UserPlaneAvatar from './agent/UserPlaneAvatar.vue';
 import ElasticList from './agent/ElasticList.vue';
@@ -32,7 +38,7 @@ let selectionGeneration = 0, historyGeneration = 0;
 const historyOpen = ref(false), drawer = ref(null), historyTrigger = ref(null), mounted = ref(false);
 const composer = ref(null), draft = ref(''), notice = ref('');
 const ready = computed(() => !conversationError.value && Boolean(draft.value.trim()) && !sending.value && !loading.value);
-const conversation = ref(null);
+const conversation = ref(null), quotaPanel = ref(null);
 const composerPanel = ref(null), expanded = ref(false), longDraft = ref(false);
 const panelBottom = ref(86), panelTop = ref(0), panelInset = ref(17), reservedHeight = ref(140);
 let layoutObserver, layoutFrame, conversationScrollFrame, restingViewportHeight = 0, inputFocused = false, keyboardWasOpen = false, compactPanelHeight = 140, followingConversation = true;
@@ -110,7 +116,16 @@ function viewMessage(message, index) {
     requestId: message.request_id || null,
   };
 }
+let returnTarget = citationReturn.take(window.history.state?.position);
+function rememberCitation(event, message, citation) {
+  if (!session.value || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  citationReturn.save(window.history.state?.position, {
+    sessionId: session.value.session_id, messageId: message.id, rank: citation.rank,
+    action: event.currentTarget.dataset.action, draft: draft.value, revision: authState.revision,
+  });
+}
 async function loadConversation(id) {
+  if (returnTarget?.revision !== authState.revision || returnTarget?.sessionId !== id) returnTarget = null;
   wantedSessionId.value = id || null; conversationError.value = '';
   const generation = ++selectionGeneration;
   activeRequestController?.abort(); sending.value = false;
@@ -125,7 +140,30 @@ async function loadConversation(id) {
     session.value = result.session;
     messages.value = result.messages.map(viewMessage);
     nextBefore.value = result.next_before;
-    await nextTick(); conversation.value?.scrollToBottom();
+    const target = returnTarget;
+    if (target && result.session?.session_id === target.sessionId) {
+      // Older citations can be outside the most recent page after returning.
+      while (!messages.value.some(message => message.id === target.messageId) && nextBefore.value) {
+        const before = nextBefore.value;
+        const page = await loadAgentMessages(id, before);
+        if (generation !== selectionGeneration || revision !== authState.revision) return;
+        messages.value = [...page.messages.map(viewMessage), ...messages.value];
+        nextBefore.value = page.next_before;
+        if (nextBefore.value >= before) break;
+      }
+      draft.value = target.draft;
+      loading.value = false;
+      await nextTick();
+      if (generation !== selectionGeneration) return;
+      const card = document.getElementById(`citation-${target.messageId}-${target.rank}`);
+      const link = card?.querySelector(`[data-action="${target.action}"]`);
+      conversation.value?.refresh();
+      link?.focus({ preventScroll: true });
+      if (!link) conversation.value?.scrollToBottom(0);
+      returnTarget = null;
+    } else {
+      await nextTick(); conversation.value?.scrollToBottom();
+    }
   } catch (error) {
     if (revision !== authState.revision || generation !== selectionGeneration) return;
     if (error.message === 'authentication_required') { router.replace('/onboarding'); return; }
@@ -174,6 +212,7 @@ async function send(retryTarget = null) {
     citations: [...retryTarget.assistantMessage.citations],
     status: retryTarget.assistantMessage.status,
     errorCode: retryTarget.assistantMessage.errorCode || null,
+    resetAt: retryTarget.assistantMessage.resetAt,
   } : null;
   const assistant = isRetry ? retryTarget.assistantMessage : reactive({
     id: crypto.randomUUID(),
@@ -192,6 +231,7 @@ async function send(retryTarget = null) {
     assistant.citations = [];
     assistant.status = 'pending';
     assistant.errorCode = null;
+    assistant.resetAt = undefined;
     assistant.rating = null;
   } else {
     messages.value.push(assistant);
@@ -212,13 +252,13 @@ async function send(retryTarget = null) {
     await sendAgentMessage(session.value.session_id, text, userMessage.clientRequestId, {
       message_start: data => {
         streamStarted = true;
+        if (mounted.value && revision === authState.revision) void quotaPanel.value?.refresh();
         assistant.id = data.message_id;
         assistant.requestId = data.request_id || assistant.requestId;
         userMessage.requestId = data.request_id || userMessage.requestId;
       },
       citation: data => updateAssistantMessage(() => { streamStarted = true; assistant.citations.push(data); }),
       delta: data => updateAssistantMessage(() => { streamStarted = true; assistant.text += data.text; }),
-      usage: () => {},
       done: data => updateAssistantMessage(() => {
         terminalStatus = data?.status || 'completed';
         assistant.status = terminalStatus;
@@ -249,6 +289,7 @@ async function send(retryTarget = null) {
         assistant.citations = previousSnapshot.citations;
         assistant.status = previousSnapshot.status;
         assistant.errorCode = previousSnapshot.errorCode;
+        assistant.resetAt = previousSnapshot.resetAt;
       } else {
         if (!streamStarted && previousSnapshot) {
           assistant.text = previousSnapshot.text;
@@ -256,13 +297,15 @@ async function send(retryTarget = null) {
         }
         assistant.status = 'failed';
         assistant.errorCode = code;
+        assistant.resetAt = error?.resetAt;
       }
     });
     if (generation === selectionGeneration && !controller.signal.aborted) {
-      notify(failureNoticeText(code));
+      notify(failureNoticeText(code, error?.resetAt));
     }
   } finally {
     if (activeRequestController === controller) activeRequestController = null;
+    if (mounted.value && revision === authState.revision) void quotaPanel.value?.refresh();
     if (mounted.value && generation === selectionGeneration) {
       sending.value = false;
       await nextTick(); conversation.value?.refresh();
@@ -372,6 +415,7 @@ watch(historyOpen, async open => {
   } else { releaseDrawer(); if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true }); }
 });
 watch(() => authState.revision, () => {
+  returnTarget = null;
   activeRequestController?.abort();
   selectionGeneration++; historyGeneration++; history.value = []; historyQuery.value = ''; historyOffset.value = null; nextBefore.value = null; conversationError.value = ''; wantedSessionId.value = null;
   messages.value = []; session.value = null; draft.value = ''; temporaryExists.value = false; temporaryText.value = ''; menuItem.value = null;
@@ -379,7 +423,8 @@ watch(() => authState.revision, () => {
   if (mounted.value) router.replace('/onboarding');
 }, { flush: 'sync' });
 onMounted(async () => {
-  void loadConversation();
+  if (returnTarget?.revision !== authState.revision) returnTarget = null;
+  void loadConversation(returnTarget?.sessionId);
   restingViewportHeight = viewportHeight(); mounted.value = true;
   document.addEventListener('keydown', keydown);
   window.addEventListener('resize', queueLayout); window.addEventListener('scroll', queueLayout, { passive: true });
@@ -435,8 +480,8 @@ onBeforeUnmount(removeNativeBack);
             <template v-if="message.role === 'agent' && message.status === 'completed'"><button type="button" class="rating-action" :class="{ selected: message.rating === 'like' }" :aria-pressed="message.rating === 'like'" aria-label="点赞回答" @click="rate(message, 'like')"><AgentIcon name="like" /></button><button type="button" class="rating-action" :class="{ selected: message.rating === 'dislike' }" :aria-pressed="message.rating === 'dislike'" aria-label="点踩回答" @click="rate(message, 'dislike')"><AgentIcon name="dislike" /></button></template>
           </div>
           <ul v-if="message.role === 'agent' && message.citations.length" class="citation-list" aria-label="参考来源">
-            <li v-for="citation in message.citations" :key="citation.information_id">
-              <AgentCitationCard :citation="citation" />
+            <li v-for="citation in message.citations" :key="citation.rank">
+              <AgentCitationCard :id="`citation-${message.id}-${citation.rank}`" :citation="citation" @navigate="rememberCitation($event, message, citation)" />
             </li>
           </ul>
         </div>
@@ -459,7 +504,9 @@ onBeforeUnmount(removeNativeBack);
 
     <Transition name="chat-toast"><p v-if="notice" v-sketch class="sketch chat-notice" data-pencil="yellow" role="status">{{ notice }}</p></Transition>
 
-    <Teleport v-if="mounted" to=".phone-shell"><Transition name="history-slide"><div v-if="historyOpen" class="history-overlay" @click.self="menuItem ? menuItem = null : historyOpen = false"><aside id="lili-history" ref="drawer" v-sketch class="sketch history-drawer" data-pencil="mint" role="dialog" aria-modal="true" aria-labelledby="lili-history-title" @click="menuItem = null"><header><div><p>和 LiLi 的</p><h2 id="lili-history-title">小小对话簿</h2></div><button type="button" class="drawer-close" aria-label="关闭历史对话" @click="historyOpen = false"><AgentIcon name="close" /></button></header><form class="history-search" @submit.prevent="refreshHistory()"><input v-model="historyQuery" aria-label="查找历史对话" placeholder="查找对话…" /><button type="submit" :disabled="historyLoading">查找</button></form><button class="history-new" :disabled="loading" @click="newConversation">新建对话</button><ElasticList class="history-list" role="region" aria-label="历史对话列表"><button v-if="temporaryExists" v-sketch class="sketch history-item history-temporary" :data-pencil="!session ? 'yellow' : undefined" @click="newConversation">新对话<small>发送后保存</small></button><p v-if="historyError" role="alert">{{ historyError }}<button @click="refreshHistory()">重试</button></p><p v-if="historyLoading">正在加载历史…</p><p v-else-if="!history.length && !temporaryExists && !historyError" class="history-empty">这里还没有对话</p><div v-for="item in history" :key="item.session_id" class="history-entry"><button v-sketch class="sketch history-item" :data-pencil="session?.session_id === item.session_id ? 'yellow' : undefined" :aria-current="session?.session_id === item.session_id ? 'true' : undefined" @click="chooseHistory(item)"><AgentIcon name="chat" /><span><strong><span v-if="item.is_pinned" class="pin-marker">置顶 · </span>{{ item.title }}</strong><small>{{ new Date(item.updated_at).toLocaleString() }}</small></span></button><button class="history-more" type="button" :aria-label="`对话操作：${item.title}`" aria-haspopup="menu" :aria-expanded="menuItem?.session_id === item.session_id" :disabled="menuBusy" @click.stop="openMenu(item, $event)"><svg viewBox="0 0 36 16" aria-hidden="true"><path d="M6 5c4-1 5 5 1 6-4 1-6-4-1-6Zm12 0c4 0 4 6 0 6-4 0-4-5 0-6Zm12 0c4 1 3 6-1 6-4-1-3-6 1-6Z" /></svg></button></div><button v-if="historyOffset !== null" :disabled="historyLoading" @click="refreshHistory(true)">更多对话</button></ElasticList><footer><div class="drawer-avatar"><LiLiAvatar /></div><p>校园生活，慢慢聊。</p></footer><div v-if="menuItem" v-sketch class="sketch conversation-menu" data-pencil="yellow" role="menu" aria-label="对话操作" :style="menuStyle" @click.stop><button role="menuitem" :disabled="menuBusy" @click="togglePin(menuItem)">{{ menuItem.is_pinned ? '取消置顶' : '置顶' }}</button><button role="menuitem" class="menu-delete" :disabled="menuBusy" @click="deleteConversation(menuItem)">删除</button></div></aside></div></Transition></Teleport>
+    <Teleport v-if="mounted" to=".phone-shell"><Transition name="history-slide"><div v-if="historyOpen" class="history-overlay" @click.self="menuItem ? menuItem = null : historyOpen = false"><aside id="lili-history" ref="drawer" v-sketch class="sketch history-drawer" data-pencil="mint" role="dialog" aria-modal="true" aria-labelledby="lili-history-title" @click="menuItem = null"><header><div><p>和 LiLi 的</p><h2 id="lili-history-title">小小对话簿</h2></div><button type="button" class="drawer-close" aria-label="关闭历史对话" @click="historyOpen = false"><AgentIcon name="close" /></button></header><form class="history-search" @submit.prevent="refreshHistory()"><input v-model="historyQuery" aria-label="查找历史对话" placeholder="查找对话…" /><button type="submit" :disabled="historyLoading">查找</button></form><button class="history-new" :disabled="loading" @click="newConversation">新建对话</button><ElasticList class="history-list" role="region" aria-label="历史对话列表"><button v-if="temporaryExists" v-sketch class="sketch history-item history-temporary" :data-pencil="!session ? 'yellow' : undefined" @click="newConversation">新对话<small>发送后保存</small></button><p v-if="historyError" role="alert">{{ historyError }}<button @click="refreshHistory()">重试</button></p><p v-if="historyLoading">正在加载历史…</p><p v-else-if="!history.length && !temporaryExists && !historyError" class="history-empty">这里还没有对话</p><div v-for="item in history" :key="item.session_id" class="history-entry"><button v-sketch class="sketch history-item" :data-pencil="session?.session_id === item.session_id ? 'yellow' : undefined" :aria-current="session?.session_id === item.session_id ? 'true' : undefined" @click="chooseHistory(item)"><AgentIcon name="chat" /><span><strong><span v-if="item.is_pinned" class="pin-marker">置顶 · </span>{{ item.title }}</strong><small>{{ new Date(item.updated_at).toLocaleString() }}</small></span></button><button class="history-more" type="button" :aria-label="`对话操作：${item.title}`" aria-haspopup="menu" :aria-expanded="menuItem?.session_id === item.session_id" :disabled="menuBusy" @click.stop="openMenu(item, $event)"><svg viewBox="0 0 36 16" aria-hidden="true"><path d="M6 5c4-1 5 5 1 6-4 1-6-4-1-6Zm12 0c4 0 4 6 0 6-4 0-4-5 0-6Zm12 0c4 1 3 6-1 6-4-1-3-6 1-6Z" /></svg></button></div><button v-if="historyOffset !== null" :disabled="historyLoading" @click="refreshHistory(true)">更多对话</button></ElasticList>
+      <AgentQuota ref="quotaPanel" />
+      <footer><div class="drawer-avatar"><LiLiAvatar /></div><p>校园生活，慢慢聊。</p></footer><div v-if="menuItem" v-sketch class="sketch conversation-menu" data-pencil="yellow" role="menu" aria-label="对话操作" :style="menuStyle" @click.stop><button role="menuitem" :disabled="menuBusy" @click="togglePin(menuItem)">{{ menuItem.is_pinned ? '取消置顶' : '置顶' }}</button><button role="menuitem" class="menu-delete" :disabled="menuBusy" @click="deleteConversation(menuItem)">删除</button></div></aside></div></Transition></Teleport>
   </section>
 </template>
 

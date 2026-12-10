@@ -16,6 +16,19 @@ export async function verifyAgentConversation() {
       await new Promise(resolve => requestAnimationFrame(resolve));
     }
   };
+  const quota = () => document.querySelector('#lili-history .agent-quota');
+  const openHistory = async () => {
+    document.querySelector('.history-button').click();
+    await waitFor(() => quota(), 'Quota was missing from the history drawer');
+  };
+  const closeHistory = async () => {
+    document.querySelector('#lili-history .drawer-close').click();
+    await waitFor(() => !quota(), 'History drawer did not close');
+  };
+  const resetAt = new Date(Date.now() + 60_000).toISOString();
+  let balance = 1000, reserved = 0, quotaReads = 0;
+  let failQuota = false, holdQuota = false, releaseQuota;
+  let olderReply;
   const session = { session_id: crypto.randomUUID(), session_token: 'browser-test-only', expires_at: new Date(Date.now() + 86400000).toISOString() };
   const bubbles = () => document.querySelectorAll('#app .message-agent .message-bubble');
   const users = () => document.querySelectorAll('#app .message-user');
@@ -41,12 +54,26 @@ export async function verifyAgentConversation() {
   const complete = index => { emit(index, 'done', { status: 'completed' }); requests[index].controller.close(); };
   try {
     await router.push('/calendar');
-    writeAuthToken('browser-account-test-only');
     window.fetch = async (url, init) => {
       const path = new URL(url instanceof Request ? url.url : String(url), location.href).pathname;
+      if (path.endsWith('/agent/quota')) {
+        quotaReads++;
+        const response = Response.json({ limit: 1000, used: 1000 - balance - reserved, reserved,
+          remaining: balance, reset_at: resetAt });
+        if (failQuota) throw new TypeError('offline');
+        if (holdQuota) return new Promise(resolve => { releaseQuota = () => resolve(response); });
+        return response;
+      }
       if (path.endsWith('/auth/me')) return Response.json({ id: 'browser-user', email: 'browser@stu.pku.edu.cn' });
+      if (path.endsWith('/notifications/sync')) {
+        return Response.json({ owner: 'browser-user', items: [], limited: false, as_of: new Date().toISOString(), remote_push_available: false });
+      }
       if (path.endsWith('/agent/sessions')) return init?.method === 'POST' ? Response.json(session, {status:201}) : Response.json({items:[],next_offset:null});
-      if (path.endsWith(`/agent/sessions/${session.session_id}`)) return Response.json({ ...session, messages: [] });
+      if (path.endsWith(`/agent/sessions/${session.session_id}`)) {
+        const older = new URL(url, location.href).searchParams.has('before');
+        return Response.json({ ...session, messages: older && olderReply ? [olderReply] : [], next_before: olderReply && !older ? 2 : null });
+      }
+      if (path.includes('/content/activities/')) return Response.json({ detail: 'Activity unavailable' }, { status: 404 });
       if (path.endsWith('/messages/stream')) {
         const request = { body: JSON.parse(init.body), controller: null };
         requests.push(request);
@@ -56,14 +83,40 @@ export async function verifyAgentConversation() {
       }
       return originalFetch(url, init);
     };
+    writeAuthToken('browser-account-test-only');
     await router.push('/agent');
     await waitFor(() => editor() && !document.querySelector('#app .conversation-date')?.textContent.includes('正在连接'), 'Conversation did not load');
+    assert(!document.querySelector('.agent-quota') && quotaReads === 0, 'closed history keeps quota off the chat page');
+    await openHistory();
+    await waitFor(() => quota()?.firstElementChild.textContent === '今日剩余额度 100%', 'Initial account quota did not load');
+    const rows = quota().children;
+    assert(rows.length === 2 && rows[1].textContent.startsWith('下次刷新') &&
+      rows[1].querySelector('time')?.dateTime === resetAt && !quota().querySelector('button,details,summary'),
+      'history quota shows only the remaining percentage and reset time');
+    balance = 0;
+    await closeHistory();
+    await openHistory();
+    await waitFor(() => quota().firstElementChild.textContent === '今日剩余额度 0%', 'Exhausted quota did not show zero percent');
+    await closeHistory();
+    failQuota = true;
+    await openHistory();
+    await waitFor(() => quota().textContent.includes('暂时无法读取'), 'Read failure did not clear quota');
+    assert(!quota().textContent.includes('%') && !quota().querySelector('time'), 'failed refresh hides outdated balance');
+    failQuota = false;
+    balance = 1000;
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => quota().textContent.includes('100%'), 'Reconnect did not restore quota');
+    await closeHistory();
     await input('按钮发送的问题'); sendButton().click();
     await waitFor(() => requests.length === 1 && users().length === 1, 'Click did not append a user message');
     assert(editor().value === '', 'click clears draft and appends exactly one user message');
     assert(requests[0].body.content === '按钮发送的问题', 'click sends the entered question');
     assert(sendButton().disabled, 'duplicate send is disabled while streaming');
-    emit(0, 'message_start', { message_id: crypto.randomUUID() });
+    await openHistory();
+    balance = 935; reserved = 65;
+    const firstMessageId = crypto.randomUUID();
+    emit(0, 'message_start', { message_id: firstMessageId });
+    await waitFor(() => quota().textContent.includes('93.5%'), 'In-flight reservation did not load');
     emit(0, 'delta', { text: '第一段' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段', 'First delta was not rendered before completion');
     const excerpt = '公开片段'.repeat(100) + '\n\nOBJ 文件 🎬';
@@ -78,13 +131,31 @@ export async function verifyAgentConversation() {
     assert(details.open && card.querySelector('.citation-snippet').textContent === excerpt, 'excerpt omits object placeholders and preserves paragraphs, literal OBJ and emoji');
     details.querySelector('summary').click();
     assert(!details.open && card.querySelector('.citation-link').href === 'https://example.test/source', 'source closes and retains its original link');
+    const event = { rank: 2, resource_type: 'activity', information_id: crypto.randomUUID(),
+      title: '讲座', platform: 'test', snippet: '回答时的证据', source_url: null };
+    const citations = [event,
+      { ...event, rank: 3, resource_type: 'article', map_building_id: 'r3249649', source_url: 'javascript:alert(1)' },
+      { ...event, rank: 4, information_id: 'broken-id', map_building_id: 'r3249649' },
+      { ...event, rank: 5, map_building_id: 'unmapped' },
+      { ...event, rank: 6, map_building_id: 'r3249649' }];
+    for (const citation of citations) emit(0, 'citation', citation);
+    const cards = () => [...document.querySelectorAll('.message-agent .citation-card')];
+    await waitFor(() => cards().length === 6, 'Missing citation cards');
+    const actions = cards().map(card => [...card.querySelectorAll('a')].map(link => link.dataset.action || 'source').join(','));
+    assert(actions.join('|') === 'source|detail|||detail|detail,map',
+      'old records, articles, unsafe URLs, invalid IDs and unmapped places expose only verified links');
     emit(0, 'delta', { text: '第二段[S1]，格式示例 `[S1]`' });
     await waitFor(() => bubbles()[0]?.textContent === '第一段第二段〔来源 1〕，格式示例 `[S1]`', 'Inline reference did not match its source card');
     results.push('text and citations update incrementally before done');
+    balance = 958; reserved = 0;
+    emit(0, 'usage', { input_tokens: 30, output_tokens: 12, estimated: false });
     complete(0);
+    await waitFor(() => quota().textContent.includes('95.8%'), 'Settled quota did not refresh');
+    assert(!/模型返回|系统估算|本轮用量未提供|输入 30 \/ 输出 12/.test(document.querySelector('.message-agent').textContent), 'completed replies omit per-message token counts');
     await waitFor(() => document.querySelector('#app .rating-action'), 'Completion did not enable feedback');
     assert(!document.querySelector('#app .thinking-message'), 'completion removes the thinking indicator without further input');
 
+    await closeHistory();
     await input('快捷键发送的问题');
     editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
     await waitFor(() => requests.length === 2 && users().length === 2, 'Keyboard send did not append a user message');
@@ -145,6 +216,30 @@ export async function verifyAgentConversation() {
     await waitFor(() => position().atBottom, 'Sending while reading history did not force the bottom');
     complete(4);
     results.push('sending forces the bottom while streaming respects manual reading position');
+    olderReply = { id: firstMessageId, role: 'assistant', content: '第一段第二段', status: 'completed', citations: [event] };
+    await input('返回后继续提问');
+    cards()[1].querySelector('[data-action="detail"]').click();
+    await waitFor(() => router.currentRoute.value.path === '/detail', 'Activity detail did not open');
+    assert(router.currentRoute.value.query.id === event.information_id, 'detail route keeps the citation UUID');
+    router.back();
+    await waitFor(() => document.activeElement?.dataset.action === 'detail' && editor()?.value === '返回后继续提问',
+      'Back did not restore the older citation and draft');
+    assert(cards().length === 1 && cards()[0].textContent.includes('回答时的证据'), 'back restores the selected older message from server history');
+    await openHistory();
+    await waitFor(() => quota()?.textContent.includes('95.8%'), 'Reopened history did not refresh the balance');
+    await closeHistory();
+    holdQuota = true;
+    const previousReads = quotaReads;
+    await openHistory();
+    await waitFor(() => quotaReads > previousReads && releaseQuota, 'Delayed quota request did not start');
+    writeAuthToken('browser-account-next');
+    releaseQuota();
+    await waitFor(() => !quota(), 'Account switch did not clear Agent page');
+    holdQuota = false; balance = 999; reserved = 0;
+    await router.push('/agent');
+    await openHistory();
+    await waitFor(() => quota()?.textContent.includes('99.9%'), 'New account did not load its own quota');
+    assert(!quota().textContent.includes('95.8%'), 'previous account quota is absent after switch');
     return results;
   } finally {
     await router.push('/calendar');

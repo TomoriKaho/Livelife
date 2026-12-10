@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -43,11 +44,19 @@ def _is_contextual_follow_up(content: str) -> bool:
 
 
 class AgentError(RuntimeError):
-    def __init__(self, code: str, status_code: int, *, retry_after: int | None = None):
+    def __init__(
+        self,
+        code: str,
+        status_code: int,
+        *,
+        retry_after: int | None = None,
+        reset_at: datetime | None = None,
+    ):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
         self.retry_after = retry_after
+        self.reset_at = reset_at
 
 
 def _digest(secret: str, label: str, value: str) -> str:
@@ -87,7 +96,7 @@ def create_session(
     )
     with factory() as session, session.begin():
         if not _hit_ip_window(session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
         session.add(row)
         _prune_expired(session, now)
     return {**_summary(row), "session_token": token}
@@ -97,6 +106,12 @@ def _window_start(now: datetime, duration: timedelta) -> datetime:
     epoch = int(now.timestamp())
     size = int(duration.total_seconds())
     return datetime.fromtimestamp(epoch - epoch % size, UTC)
+
+
+def _window_limit(code: str, now: datetime, duration: timedelta) -> AgentError:
+    reset_at = _window_start(now, duration) + duration
+    remaining = ceil((reset_at - datetime.now(UTC)).total_seconds())
+    return AgentError(code, 429, retry_after=max(0, remaining), reset_at=reset_at)
 
 
 def _prune_expired(session: Session, now: datetime) -> None:
@@ -196,6 +211,21 @@ def _usage(session: Session, user_id: UUID, now: datetime) -> AgentUserUsage:
     )
 
 
+def get_quota(factory: sessionmaker[Session], settings: AgentSettings, *, user_id: UUID) -> dict:
+    with factory() as session:
+        usage = session.get(AgentUserUsage, user_id)
+        now = datetime.now(UTC)
+        used = usage.tokens_used if usage and usage.usage_day == now.date() else 0
+        reserved = usage.tokens_reserved if usage else 0
+        return {
+            "limit": settings.daily_token_quota,
+            "used": used,
+            "reserved": reserved,
+            "remaining": max(0, settings.daily_token_quota - used - reserved),
+            "reset_at": _window_start(now, timedelta(days=1)) + timedelta(days=1),
+        }
+
+
 def _prepare_embedding(
     factory, settings, retrieval_settings, token, user_id, content, client_request_id, ip, now
 ):
@@ -232,14 +262,14 @@ def _prepare_embedding(
                 usage.usage_day == now.date()
                 and usage.tokens_used + usage.tokens_reserved >= settings.daily_token_quota
             ):
-                raise AgentError("token_quota_exceeded", 429, retry_after=86400)
+                raise _window_limit("token_quota_exceeded", now, timedelta(days=1))
             if usage.active_request_expires_at and usage.active_request_expires_at > now:
                 raise AgentError("user_request_in_progress", 429, retry_after=10)
             if (
                 usage.request_window_start == _window_start(now, REQUEST_WINDOW)
                 and usage.request_count >= settings.requests_per_minute
             ):
-                raise AgentError("user_rate_limited", 429, retry_after=60)
+                raise _window_limit("user_rate_limited", now, REQUEST_WINDOW)
         completed = _context_rows(
             session, row.id, content, before_sequence=previous.sequence if previous else None
         )
@@ -249,7 +279,7 @@ def _prepare_embedding(
         # Commit one IP slot before model work, including overlapping preflights.
         # Encoding attempts consume resources even if later admission fails.
         if not _hit_ip_window(session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
     return PreparedQuery(query, EmbeddingClient(retrieval_settings)), True
 
 
@@ -283,7 +313,7 @@ def begin_request(
         if not ip_admitted and not _hit_ip_window(
             session, _ip_hash(settings, ip), now, settings.ip_requests_per_hour
         ):
-            raise AgentError("ip_rate_limited", 429, retry_after=3600)
+            raise _window_limit("ip_rate_limited", now, IP_WINDOW)
 
         previous_row = session.scalar(
             select(AgentMessage).where(
@@ -334,7 +364,7 @@ def begin_request(
         ):
             raise AgentError("user_request_in_progress", 429, retry_after=10)
         if usage.request_count >= settings.requests_per_minute:
-            raise AgentError("user_rate_limited", 429, retry_after=60)
+            raise _window_limit("user_rate_limited", now, REQUEST_WINDOW)
 
         # Use prior dialogue only as a retrieval hint for explicit follow-ups. The
         # model still receives this turn's newly retrieved public records as evidence.
@@ -370,7 +400,7 @@ def begin_request(
             else 0
         )
         if usage.tokens_used + usage.tokens_reserved + estimate > settings.daily_token_quota:
-            raise AgentError("token_quota_exceeded", 429, retry_after=86400)
+            raise _window_limit("token_quota_exceeded", now, timedelta(days=1))
 
         usage.request_count += 1
         usage.active_request_id = request_id
@@ -708,6 +738,9 @@ def _expire_request(db, row, usage, now):
             "completed_at": now.isoformat(),
         }
     if usage.active_request_id == row.active_request_id:
+        if usage.usage_day != now.date():
+            usage.usage_day = now.date()
+            usage.tokens_used = 0
         usage.tokens_used += usage.tokens_reserved
         usage.tokens_reserved = 0
         usage.active_request_id = None

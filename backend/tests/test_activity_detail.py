@@ -13,6 +13,7 @@ from test_content_processing import setup as processing_setup  # noqa: F401
 from app.db.models import ActivityRecord, InformationRecord
 from app.db.session import Database
 from app.main import app
+from app.services.agent.retrieval import search_information
 from app.services.content.aggregation import InformationAggregator
 
 split = split_fixture
@@ -80,6 +81,14 @@ def test_hidden_and_non_activity_records_do_not_become_public_details(published,
             # Article metadata must never turn the source article into a second event.
             article.activity_location = "第二教学楼"
             identity = str(article.id)
+    with service.sessions() as session:
+        sources = search_information(session, "活动", pinned_ids=(UUID(identity),))
+        matched = [row.citation(1) for row in sources if str(row.id) == identity]
+        if hidden == "projection":
+            assert not matched
+        else:
+            assert matched[0]["resource_type"] == ("article" if hidden == "article" else "unknown")
+            assert matched[0]["map_building_id"] is None
     response = request("/content/activities/" + identity)
     assert response.status_code == 404
     assert response.headers["cache-control"] == "no-store"

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { AgentCitation } from '../../api/agent';
-import { safeSourceUrl } from '../../api/content';
+import AgentCitationLinks from './AgentCitationLinks.vue';
 import AgentIcon from './AgentIcon.vue';
 
 const props = defineProps<{ citation: AgentCitation }>();
+const emit = defineEmits<{ navigate: [event: MouseEvent] }>();
 const snippet = computed(() => (props.citation.snippet ?? '')
   .split(/\r\n?|\n/)
   .flatMap(line => {
@@ -20,7 +21,7 @@ const snippet = computed(() => (props.citation.snippet ?? '')
     <div class="citation-meta">
       <span class="citation-number">来源 {{ citation.rank }}</span>
       <span v-if="!citation.published_at" class="citation-platform">{{ citation.platform }}</span>
-      <a v-if="safeSourceUrl(citation.source_url)" class="citation-link" :href="citation.source_url" target="_blank" rel="noopener noreferrer" :aria-label="`查看来源 ${citation.rank} 的原文`">原文 <span aria-hidden="true">↗</span></a>
+      <AgentCitationLinks :citation="citation" @navigate="emit('navigate', $event)" />
     </div>
     <details v-if="snippet">
       <summary>
@@ -38,7 +39,7 @@ const snippet = computed(() => (props.citation.snippet ?? '')
 .citation-meta { display: flex; align-items: center; gap: 8px; min-height: 24px; color: var(--muted); font-size: 11px; }
 .citation-number { flex: none; font-weight: 600; color: var(--ink); }
 .citation-platform { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.citation-link { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 24px; margin-left: auto; color: #245888; }
+.citation-actions { margin-left: auto; justify-content: flex-end; }
 .citation-card summary { display: flex; align-items: center; gap: 6px; min-height: 28px; cursor: pointer; list-style: none; }
 .citation-card summary::-webkit-details-marker { display: none; }
 .citation-title { display: block; min-width: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }

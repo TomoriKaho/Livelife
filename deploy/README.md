@@ -27,6 +27,34 @@
 
 公网机使用独立 `livelife-gateway.service` 运行 Nginx。SQLite 登记表在 `/opt/livelife/state/registry.sqlite3`，控制程序在 root 拥有的 `/opt/livelife/control/`。分支产物仅在课程机运行，不在公网机执行。
 
+## main 业务巡检
+
+从仓库根目录使用 Python 3.11 或更新版本执行以下命令。可选的完整 SHA 用来核对预期后端版本。网页与各 API 的实际 SHA 分别输出，部署切换期间出现版本差异时可稍后重查。
+
+```bash
+python3 deploy/check-main.py
+python3 deploy/check-main.py --expected-backend-sha "$(git rev-parse origin/main)"
+```
+
+公网检查读取 main 网页配对、数据库就绪、公开文章的最新采集时间和游客推荐的降级标志。输出中的时间带时区。空推荐列表报告 `empty`，列表缺失或类型错误报告 `unverified`，均返回退出码 1。推荐降级表示部分候选缺少有效分类；定位原因需要课程机数据。采集任务由 #111 维护。
+
+课程机维护者在已核对的 checkout 中执行下列命令，将 SHA 取自上面的实际响应，将程序名替换为项目 Supervisor 中负责 main 分类及通知的程序。私有检查仅连接已启动的 main 分支集群，在只读事务中核对数据目录、迁移版本和业务计数。未安装巡检的旧 release 可复用基于该版本的已审查 checkout，迁移 head 不一致时停止业务查询。
+
+```bash
+python3 deploy/check-main.py --course-root /home/group5/livelife \
+  --expected-backend-sha "$main_sha" --worker-program "$recommendation_program"
+```
+
+| 检查项 | 如何解释与处理 |
+| --- | --- |
+| 版本与数据 | `migrations.mismatch` 报告 release 预期和库内实际 revision。先核对选定 SHA、分支库和备份，再按[数据库启动门禁](#预览数据库与启动门禁)安排升级。 |
+| 模型 | `chat_configuration` 检查该 SHA 的配置和授权名单。加 `--model-catalog` 可用现有测试凭证读取供应商模型列表，区分模型可见、鉴权拒绝、限流和无法验证。生成质量及实际 usage 要用[测试模型验收](#测试模型配置)另测。 |
+| 混合检索 | `active_lock` 表示分支索引锁有持有者。`vector_index` 使用同一 profile 统计缺失、过期、失败和缺块；有锁也可能积压。看到 `behind` 时复查数量趋势，再执行[RAG 检查](#rag-模型与分支索引部署)验证编码与距离查询；keyword 配置下若仍有活跃锁，应核对该分支保留的其他实例。 |
+| 分类 | `pending` 按 worker 的候选规则、正文指纹和分类版本统计。`failed` 只聚合当前候选的错误类别。模型故障先核对 worker 自己的模型配置，额度/速率受限先等服务端窗口或排查近期处理负载，再观察积压是否下降。 |
+| 通知 | 分类和通知共用一个 worker。巡检对照 Supervisor 状态、PID、目标版本和最近一次完成全部账号同步的时间；退出、仍在运行但长时间没有完成、缺少可核对的执行记录分别显示。启动该 worker 时传入其实际 `LIVELIFE_BACKEND_SHA`，保留项目 Supervisor 的 `supervisor/<程序名>.log`。旧日志无法确认成功周期。耗时较长时可按实测调整 `--max-cycle-age`（默认 900 秒）。手机送达仍需真机验收。 |
+
+退出码 0 表示本次执行的各项检查均符合当前配置，1 表示存在降级、空数据、版本差异或缺少证据。命令不启动 worker、重建索引或调用聊天生成。启用或回退前由负责人核对 main 实例和项目 Supervisor 程序名：模型和索引分别按上文链接修改对应名单并只重启目标实例。分类/通知的启动和停止见[worker 操作](#推荐与应用内通知-worker)。
+
 ## 预览数据库与启动门禁
 
 多活动拆分增加的 `source_articles`、`activities`、`activity_sources` 属于公开内容，纳入新分支 public 快照白名单，避免只复制信息投影而丢失稳定身份/证据关系。`information_processing_jobs` 等任务历史仍不复制，因为可能包含未发布原文；新分支保留当前公开事实与引用字段，重新处理会建立本分支任务，不保证继承来源分支的完整内部审计。该配置需要更新服务器已安装的受信 `branch_database.py` 才启用，本次代码修改不代表已部署；未更新前不要从含托管活动的库初始化新分支。已有分支不会自动重新复制。
@@ -357,7 +385,7 @@ uv 参数参考：[锁文件与导出教程](https://docs.astral.sh/uv/concepts/
 - `frontend:41`：绑定保留固定版本，直到释放或前端 PR 关闭。
 - `branch:<分支摘要>`：未关联 PR 的部署租约，72 小时到期，重新部署可续期。
 
-浏览器打开与否、人数和请求次数不影响保留。PR 关闭释放它的后端记录和前端绑定，其他前端仍引用的版本继续运行。分支删除也撤销其网页入口。每十五分钟核对 PR 状态、回收到期租约，弥补任务队列遗漏或 webhook 清理失败。
+浏览器打开与否、人数和请求次数不影响保留。PR 关闭释放它的后端记录和前端绑定，其他前端仍引用的版本继续运行。分支删除也撤销其网页入口。打开、关闭或重开 PR 时，`PR preview notice` 以空权限发送通知。`Preview environments` 从 main 查询通知运行和 PR，核对工作流路径、来源仓库、分支及 head SHA，然后按当前 PR 状态处理；fork 和过时 SHA 跳过。每十五分钟定时核对已登记的引用及当前打开的同仓库 PR，补回遗漏的关闭或重开通知并回收到期租约。
 
 最后一个引用释放后等待一小时再清理。PR reopened 会检查并部署当前 SHA；实例还在则复用/恢复，已清理则重新安装。固定引用不能静默回退到 staging。
 
@@ -386,6 +414,10 @@ uv 参数参考：[锁文件与导出教程](https://docs.astral.sh/uv/concepts/
 
 
 ### 推荐与应用内通知 worker
+
+课程机上 main 的程序名为 `recommendations-main`。在项目 Supervisor 中查看该程序的 `status`。当前启动器 `/home/group5/livelife/control/run-main-recommendations.py` 固定到经过验收的 release，每轮最多处理 3 条、间隔 60 秒。main 换版时，维护者需核对新 release、分支库及该 SHA 的模型授权，并同步更新启动器和此程序的解释器与工作目录，再单独更新此程序。当前部署版本见[实施状态](../docs/deployment.md#当前实施状态)。
+
+启用前先在相同版本的独立测试库用 `--once` 验证分类与站内通知。负责人授权后，将该 worker 作为项目 Supervisor 的独立程序，指定目标 release 的解释器、backend 工作目录、main 专用数据库配置和实际 `LIVELIFE_BACKEND_SHA`。对已登记程序可用 `/home/group5/livelife/control-venv/bin/supervisorctl -c /home/group5/livelife/supervisor/supervisord.conf start "$recommendation_program"` 启动，再按[main 业务巡检](#main-业务巡检)核对完成时间及积压。回退时在同一命令中将 `start` 换为 `stop`，如需跨主机重启保持停用，同步调整这个程序的自启动配置。保留已生成的分类和通知。
 
 新增推荐/通知能力需先升级对应分支数据库至 `0015_personalization`，部署匹配的API与前端。在该分支release/backend目录，使用与API相同的虚拟环境、分支 DATABASE_URL、AGENT_LLM_* 和受信配置启动独立 `python -m app.services.recommendations.worker --interval 60 --limit 20` 进程；先 `--once` 检查合成资料的分类与本人通知。现有 Supervisor 可按已有后端程序模式新增独立程序，需维护者明确启用，不能据本地CLI存在认定线上已部署。不得将正式凭证交给未可信分支，也不修改其他项目服务。
 

@@ -5,14 +5,15 @@ export interface MessageStateInput {
   status: string;
   text?: string;
   errorCode?: string | null;
+  resetAt?: string;
 }
 
 const FAILURE_NOTICES: Record<string, string> = {
-  token_quota_exceeded: '你的账号今日的使用额度已用完。',
+  token_quota_exceeded: '账号本日的剩余额度不足以发送这条提问。',
   request_in_progress: '该请求仍在生成中，请稍候刷新对话状态或再试。',
   user_request_in_progress: '你的上一条提问仍在生成中，请稍候再试。',
-  user_rate_limited: '提问过于频繁，请稍后再试。',
-  ip_rate_limited: '当前网络请求过于频繁，请稍后再试。',
+  user_rate_limited: '账号本分钟的提问次数已达上限。',
+  ip_rate_limited: '当前网络的每小时请求次数已达上限。',
   request_conflict: '请求标识冲突，请刷新对话后再试。',
   model_length_limit: '回答达到单次输出长度上限，未完整生成。',
   model_content_filtered: '回答触发内容安全限制，未完整生成。',
@@ -56,12 +57,25 @@ export function messageStatusNote(message: MessageStateInput): string {
   }
   if (message.status !== 'failed') return '';
   const code = message.errorCode || '';
+  if (isWindowLimit(code)) return failureNoticeText(code, message.resetAt);
   if (hasText) {
     return PARTIAL_STATUS_NOTES[code] || '回答未完整生成，可点击重试。';
   }
   return EMPTY_STATUS_NOTES[code] || '回答生成失败，请点击重试。';
 }
 
-export function failureNoticeText(code: string): string {
+function isWindowLimit(code: string) {
+  return ['token_quota_exceeded', 'user_rate_limited', 'ip_rate_limited'].includes(code);
+}
+
+const localResetTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
+
+export function failureNoticeText(code: string, resetAt?: string): string {
+  if (isWindowLimit(code)) {
+    const retry = resetAt
+      ? `本地时间 ${localResetTime.format(new Date(resetAt))} 重置后可重试。`
+      : '请在下一额度周期重试。';
+    return FAILURE_NOTICES[code] + retry;
+  }
   return FAILURE_NOTICES[code] || '回答失败，请点击重试。';
 }

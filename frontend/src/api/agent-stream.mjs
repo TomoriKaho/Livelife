@@ -1,9 +1,7 @@
+import { readAgentHttpError } from './agent-error.ts';
+
 export async function readAgentEvents(response, handlers, signal) {
-  if (!response.ok) {
-    let code = `http_${response.status}`;
-    try { code = (await response.json())?.detail?.code || code; } catch { /* keep status code */ }
-    throw new Error(code);
-  }
+  if (!response.ok) throw await readAgentHttpError(response);
   if (!response.body) throw new Error('empty_stream');
 
   const reader = response.body.getReader();

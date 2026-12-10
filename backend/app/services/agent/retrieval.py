@@ -15,12 +15,15 @@ from app.db.models import (
     ActivityRecord,
     ActivitySource,
     InformationRecord,
+    MapPlaceRecord,
     RetrievalChunk,
     RetrievalState,
     SourceArticle,
 )
 from app.db.vector import Vector
 from app.services.agent.citations import citation_markers
+from app.services.agent.schemas import CitationResourceType
+from app.services.content.activities import public_activity_clause
 from app.services.retrieval.chunks import context_header, split_record
 from app.services.retrieval.config import RetrievalSettings, get_retrieval_settings
 from app.services.retrieval.constraints import constraints
@@ -45,18 +48,25 @@ class RetrievedInformation:
     rank: int = 0
     view: str = "片段"
     revision: int | None = None
+    resource_type: CitationResourceType = "unknown"
+    map_building_id: str | None = None
 
     def citation(self, rank: int) -> dict:
         body = self.content.strip()
-        parsed_url = urlparse(self.source_url or "")
-        safe_url = (
-            self.source_url
-            if parsed_url.scheme in {"http", "https"} and parsed_url.netloc
-            else None
-        )
+        try:
+            parsed_url = urlparse(self.source_url or "")
+            safe_url = (
+                self.source_url
+                if parsed_url.scheme in {"http", "https"} and parsed_url.hostname
+                else None
+            )
+        except ValueError:
+            safe_url = None
         return {
             "rank": rank,
             "information_id": str(self.id),
+            "resource_type": self.resource_type,
+            "map_building_id": self.map_building_id,
             "title": self.title,
             "source_url": safe_url,
             "platform": self.platform,
@@ -285,6 +295,10 @@ def search_information(
         combined.values(),
         key=lambda item: (item[0].id not in pinned_ids, -item[2], -item[3], item[0].id.hex),
     )
+    selected = ordered[:limit]
+    if not selected:
+        return ()
+    buildings = _activity_buildings(session, [row.id for row, *_ in selected])
     return tuple(
         _source(
             row,
@@ -292,12 +306,29 @@ def search_information(
             rank=rank,
             score=score,
             revision=revision,
+            buildings=buildings,
         )
-        for rank, (row, body, score, _, revision) in enumerate(ordered[:limit], 1)
+        for rank, (row, body, score, _, revision) in enumerate(selected, 1)
     )
 
 
-def _source(row, content, *, rank, score, view="片段", revision=None):
+def _activity_buildings(session, identities):
+    # Resolve only the final candidates, using the same visibility rules as public detail.
+    return dict(
+        session.execute(
+            select(InformationRecord.id, MapPlaceRecord.building_id)
+            .outerjoin(ActivityRecord, ActivityRecord.id == InformationRecord.id)
+            .outerjoin(MapPlaceRecord, MapPlaceRecord.id == InformationRecord.place_id)
+            .where(
+                InformationRecord.id.in_(identities),
+                InformationRecord.record_kind.in_(("legacy", "activity")),
+                public_activity_clause(),
+            )
+        ).all()
+    )
+
+
+def _source(row, content, *, buildings, rank, score, view="片段", revision=None):
     return RetrievedInformation(
         id=row.id,
         title=row.title,
@@ -310,6 +341,12 @@ def _source(row, content, *, rank, score, view="片段", revision=None):
         activity_end_at=row.activity_end_at,
         registration_deadline_at=row.registration_deadline_at,
         activity_status=row.activity_status,
+        resource_type="activity"
+        if row.id in buildings
+        else "article"
+        if row.record_kind == "article"
+        else "unknown",
+        map_building_id=buildings.get(row.id),
         content=content,
         score=score,
         rank=rank,
@@ -340,6 +377,7 @@ def read_fulltext(session, sources, ranks, *, question, now, pinned, retain_snip
         )
         .order_by(SourceArticle.id)
     )
+    buildings = _activity_buildings(session, list(selected))
     result = {}
     for row, article_body in rows:
         original = selected[row.id]
@@ -355,7 +393,7 @@ def read_fulltext(session, sources, ranks, *, question, now, pinned, retain_snip
         else:
             body = row.content
         result[original.rank] = _source(
-            row, body, rank=original.rank, score=original.score, view="全文"
+            row, body, buildings=buildings, rank=original.rank, score=original.score, view="全文"
         )
     full = tuple(result[rank] for rank in ranks if rank in result)
     others = [s for s in sources if s.rank not in ranks]

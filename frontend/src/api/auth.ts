@@ -1,5 +1,5 @@
 import { reactive } from 'vue';
-import { checkAndroidStatus } from '../platform/android-config';
+import { androidState, checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
 import { getApiBaseUrl } from '../platform/web';
 
@@ -32,22 +32,41 @@ function invalidateIdentity(): void {
   for (const listener of sessionListeners) listener();
 }
 
+const TOKEN_KEY = 'livelife.auth.token';
+
+function authStorageKey(): string | null {
+  if (!previewState.enabled) return TOKEN_KEY;
+  const config = previewState.config ?? androidState.config;
+  if (!config) return null;
+  const api = new URL(config.api_base_url);
+  // New releases of the same branch share a database. Legacy SHA-only releases have their own.
+  const databasePath = api.pathname.replace(/\/be-[0-9a-f]{40}-([0-9a-f]{32})\/$/, '/branch-$1/');
+  return `${TOKEN_KEY}:${api.origin}${databasePath}`;
+}
+
 window.addEventListener('storage', event => {
-  if (event.storageArea === localStorage && (event.key === 'livelife.auth.token' || event.key === null)) {
+  const key = authStorageKey();
+  if (key && event.storageArea === localStorage && (event.key === key || event.key === null)) {
     invalidateIdentity();
   }
 });
 
 /** 读取本地会话令牌；账户与个人资料模块共用同一存储键。 */
 export function readAuthToken(): string | null {
-  return localStorage.getItem('livelife.auth.token') || sessionStorage.getItem('livelife.auth.token');
+  const key = authStorageKey();
+  return key ? localStorage.getItem(key) || sessionStorage.getItem(key) : null;
 }
 
 /** 保存或清除本地会话令牌；“记住登录”写 localStorage，否则写 sessionStorage。 */
 export function writeAuthToken(token: string | null, remember = false): void {
-  localStorage.removeItem('livelife.auth.token');
-  sessionStorage.removeItem('livelife.auth.token');
-  if (token) (remember ? localStorage : sessionStorage).setItem('livelife.auth.token', token);
+  const key = authStorageKey();
+  if (key) {
+    localStorage.removeItem(key);
+    sessionStorage.removeItem(key);
+    if (token) (remember ? localStorage : sessionStorage).setItem(key, token);
+  } else if (token) {
+    throw new Error('无法确认登录所属的测试环境，请刷新后重试。');
+  }
   invalidateIdentity();
 }
 
@@ -61,9 +80,7 @@ function saveSession(data: AuthSession, remember: boolean): void {
 }
 
 export function clearSession(): void {
-  localStorage.removeItem('livelife.auth.token');
-  sessionStorage.removeItem('livelife.auth.token');
-  invalidateIdentity();
+  writeAuthToken(null);
 }
 
 export class AuthRateLimitError extends Error {

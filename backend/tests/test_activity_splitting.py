@@ -87,6 +87,8 @@ def test_agent_reads_selected_activity_parent_only_while_public(split):
         read_args = {"question": "星空讲座", "now": source.fetched_at, "pinned": ()}
         (full,) = read_fulltext(db, matches, [activity.rank], **read_args)
         assert full.id == activity.id and full.rank == activity.rank
+        assert full.resource_type == activity.resource_type == "activity"
+        assert full.map_building_id == activity.map_building_id
         assert source.content in full.content
         parent = db.scalar(
             select(InformationRecord).where(InformationRecord.record_kind == "article")

@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import AgentSettings
-from app.db.models import AgentSession, InformationRecord, User, UserSession
+from app.db.models import AgentSession, InformationRecord, MapPlaceRecord, User, UserSession
 from app.db.session import Database
 from app.main import create_app
 from app.services.accounts.auth import token_digest
@@ -446,6 +446,8 @@ async def test_model_stream_parses_text_and_usage(monkeypatch, effort):
             [
                 'data: {"choices":[{"delta":{"content":"你好"}}]}',
                 'data: {"choices":[{"delta":{"content":"，校园"}}]}',
+                'data: {"choices":[],"usage":{"prompt_tokens":-2,"completion_tokens":2}}',
+                'data: {"choices":[],"usage":{"prompt_tokens":true,"completion_tokens":2}}',
                 'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":2}}',
                 "data: [DONE]",
             ]
@@ -582,6 +584,17 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
     try:
         with database.session_factory() as session, session.begin():
             make_information(session, title="百讲活动安排", content="今天有公开讲座。")
+            session.flush()
+            event = session.scalar(select(InformationRecord))
+            event.place = MapPlaceRecord(
+                id="library",
+                name="图书馆",
+                latitude=39.99,
+                longitude=116.31,
+                building_id="r3249649",
+            )
+            event.activity_start_at = datetime.now(UTC)
+            event_id = str(event.id)
 
         async def fake_completion(_settings, *, history, sources):
             assert history[-1]["role"] == "user"
@@ -598,10 +611,11 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
         ) as client:
             created = await client.post("/agent/sessions")
             headers = {"X-Agent-Session": created.json()["session_token"]}
+            request_id = str(uuid4())
             response = await client.post(
                 "/agent/messages/stream",
                 headers=headers,
-                json={"content": "百讲活动", "client_request_id": str(uuid4())},
+                json={"content": "百讲活动", "client_request_id": request_id},
             )
             assert response.status_code == 200
             assert "event: citation" in response.text
@@ -613,7 +627,37 @@ async def test_http_model_sse_persists_citations_and_usage(tmp_path, monkeypatch
             assistant = current.json()["messages"][-1]
             assert assistant["status"] == "completed"
             assert assistant["content"] == "今天有公开讲座。[S1]"
-            assert assistant["citations"][0]["title"] == "百讲活动安排"
+            assert assistant["usage"] == {
+                "input_tokens": 12,
+                "output_tokens": 5,
+                "estimated": False,
+            }
+            citation = assistant["citations"][0]
+            assert citation["title"] == "百讲活动安排"
+            assert citation["information_id"] == event_id
+            assert citation["resource_type"] == "activity"
+            assert citation["map_building_id"] == "r3249649"
+            assert '"resource_type":"activity"' in response.text
+            detail_path = f"/content/activities/{event_id}"
+            assert (await client.get(detail_path)).json()["information"]["id"] == event_id
+            with database.session_factory.begin() as db:
+                event = db.get(InformationRecord, UUID(event_id))
+                event.title = "讲座改期"
+                event.activity_status = "rescheduled"
+            latest = (await client.get(detail_path)).json()["information"]
+            assert (latest["title"], latest["activity_status"]) == ("讲座改期", "rescheduled")
+            with database.session_factory.begin() as db:
+                db.get(InformationRecord, UUID(event_id)).available = False
+            assert (await client.get(detail_path)).status_code == 404
+            history = await client.get(f"/agent/sessions/{created.json()['session_id']}")
+            assert history.json()["messages"][-1]["citations"] == [citation]
+            replay = await client.post(
+                "/agent/messages/stream",
+                headers=headers,
+                json={"content": "百讲活动", "client_request_id": request_id},
+            )
+            assert '"resource_type":"activity"' in replay.text
+            assert f'"information_id":"{event_id}"' in replay.text
     finally:
         database.close()
 
@@ -1176,6 +1220,8 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             with database.session_factory() as db:
                 tokens_after_first = db.get(AgentUserUsage, ACCOUNT_ID).tokens_used
                 assert tokens_after_first == 30
+            quota = (await client.get("/agent/quota")).json()
+            assert (quota["used"], quota["reserved"]) == (30, 0)
 
             replayed = await client.post(
                 f"/agent/sessions/{sid}/messages/stream",
@@ -1186,6 +1232,8 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             assert "周五下午有古籍修复讲座 [S1]。" in replayed.text
             assert "event: done" in replayed.text
             assert upstream_calls == 1  # Zero extra model calls on replay!
+            assert (await client.get("/agent/quota")).json() == quota
+            assert '"input_tokens":20,"output_tokens":10,"estimated":false' in replayed.text
             with database.session_factory() as db:
                 assert db.get(AgentUserUsage, ACCOUNT_ID).tokens_used == tokens_after_first
 
@@ -1209,6 +1257,7 @@ async def test_retry_replays_completed_once_and_recovers_failed_or_cancelled_in_
             before_retry = (await client.get(f"/agent/sessions/{sid}")).json()["messages"]
             assert len(before_retry) == 4
             assert before_retry[-1]["status"] == "failed"
+            assert before_retry[-1]["usage"] is None
             failed_user_id = before_retry[-2]["id"]
             failed_assistant_id = before_retry[-1]["id"]
 

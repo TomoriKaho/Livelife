@@ -232,7 +232,10 @@ async def _response_events(response, sources):
             ):
                 raise AgentModelError("model_incomplete_stream")
             usage = final.get("usage") or {}
-            if all(type(usage.get(k)) is int for k in ("input_tokens", "output_tokens")):
+            if all(
+                type(usage.get(k)) is int and usage[k] >= 0
+                for k in ("input_tokens", "output_tokens")
+            ):
                 yield None, {k: usage[k] for k in ("input_tokens", "output_tokens")}
             calls = [item for item in output if item.get("type") == "function_call"]
             if len(calls) > 1:
@@ -367,7 +370,9 @@ async def stream_completion(
                 if isinstance(usage, dict):
                     input_tokens = usage.get("prompt_tokens", usage.get("input_tokens"))
                     output_tokens = usage.get("completion_tokens", usage.get("output_tokens"))
-                    if isinstance(input_tokens, int) and isinstance(output_tokens, int):
+                    if all(
+                        type(count) is int and count >= 0 for count in (input_tokens, output_tokens)
+                    ):
                         yield (
                             None,
                             {"input_tokens": input_tokens, "output_tokens": output_tokens},

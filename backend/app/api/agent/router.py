@@ -21,6 +21,8 @@ from app.services.agent.llm import (
     stream_completion,
 )
 from app.services.agent.schemas import (
+    AgentLimitResponse,
+    AgentQuotaResponse,
     AgentRatingRequest,
     ConversationResponse,
     CreateSessionResponse,
@@ -39,6 +41,7 @@ from app.services.agent.service import (
     finish_request,
     get_conversation,
     get_history,
+    get_quota,
     list_sessions,
     pin_session,
     rate_message,
@@ -78,11 +81,25 @@ def _token(request: Request) -> str:
     return token.strip()
 
 
+_LIMIT_RESPONSES = {
+    429: {
+        "model": AgentLimitResponse,
+        "description": "Request, concurrency or token limit reached",
+        "headers": {
+            "Retry-After": {"description": "Seconds before retry", "schema": {"type": "integer"}}
+        },
+    }
+}
+
+
 def _raise_agent_error(error: AgentError) -> None:
     headers = {"Retry-After": str(error.retry_after)} if error.retry_after is not None else None
+    detail = {"code": error.code}
+    if error.reset_at is not None:
+        detail["reset_at"] = error.reset_at.isoformat()
     raise HTTPException(
         status_code=error.status_code,
-        detail={"code": error.code},
+        detail=detail,
         headers=headers,
     ) from error
 
@@ -91,6 +108,18 @@ def _sse(event: str, data: dict) -> str:
     return (
         f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
     )
+
+
+def _completed_usage(message: dict) -> dict | None:
+    if message.get("role") != "assistant" or message.get("status") != "completed":
+        return None
+    inputs, outputs = message.get("input_tokens"), message.get("output_tokens")
+    estimated = message.get("estimated_usage")
+    if type(inputs) is not int or inputs < 0 or type(outputs) is not int or outputs < 0:
+        return None
+    if not isinstance(estimated, bool):
+        return None
+    return {"input_tokens": inputs, "output_tokens": outputs, "estimated": estimated}
 
 
 def _public_message(message: dict) -> dict:
@@ -102,6 +131,7 @@ def _public_message(message: dict) -> dict:
         "error_code": message.get("error_code"),
         "citations": message.get("citations", []),
         "rating": message.get("rating"),
+        "usage": _completed_usage(message),
         "created_at": message["created_at"],
         "client_request_id": message.get("client_request_id"),
         "request_id": message.get("request_id"),
@@ -109,7 +139,18 @@ def _public_message(message: dict) -> dict:
     }
 
 
-@router.post("/sessions", response_model=CreateSessionResponse, status_code=status.HTTP_201_CREATED)
+@router.get("/quota", response_model=AgentQuotaResponse)
+def account_quota(request: Request, response: Response, user: User = Depends(_agent_user)):
+    response.headers["Cache-Control"] = "no-store"
+    return get_quota(_factory(request), get_agent_settings(), user_id=user.id)
+
+
+@router.post(
+    "/sessions",
+    response_model=CreateSessionResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses=_LIMIT_RESPONSES,
+)
 def new_session(request: Request, user: User = Depends(_agent_user)):
     try:
         return create_session(
@@ -169,7 +210,7 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
-@router.post("/messages/stream")
+@router.post("/messages/stream", responses=_LIMIT_RESPONSES)
 async def send_message(
     request: Request, payload: SendMessageRequest, user: User = Depends(_agent_user)
 ):
@@ -204,15 +245,9 @@ async def send_message(
                 yield _sse("citation", citation)
             if assistant.get("content"):
                 yield _sse("delta", {"text": assistant["content"]})
-            if assistant.get("input_tokens") is not None:
-                yield _sse(
-                    "usage",
-                    {
-                        "input_tokens": assistant.get("input_tokens", 0),
-                        "output_tokens": assistant.get("output_tokens", 0),
-                        "estimated": assistant.get("estimated_usage", True),
-                    },
-                )
+            usage = _completed_usage(assistant)
+            if usage is not None:
+                yield _sse("usage", usage)
             yield _sse("done", {"message_id": assistant["id"], "status": "completed"})
             return
 
@@ -535,7 +570,7 @@ def pin_conversation(
         _raise_agent_error(error)
 
 
-@router.post("/sessions/{session_id}/messages/stream")
+@router.post("/sessions/{session_id}/messages/stream", responses=_LIMIT_RESPONSES)
 async def conversation_stream(
     session_id: UUID,
     request: Request,

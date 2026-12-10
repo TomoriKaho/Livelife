@@ -352,7 +352,10 @@ class WebRegistry:
     def lookup(self, key):
         with self.registry.locked() as db:
             env = self.get(db, 'web_envs', environment(key))
-            return {'status': 'missing'} if env is None else self.describe(db, env)
+            result = {'status': 'missing'} if env is None else self.describe(db, env)
+            if key == 'main':
+                result['latest_frontend_check'] = self.get(db, 'web_checks', 'main:frontend')
+            return result
 
     def close(self, db, key, generation):
         if key == 'main':

@@ -2,7 +2,16 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+
+
+class AgentLimitDetail(BaseModel):
+    code: str
+    reset_at: AwareDatetime | None = Field(default=None, description="End of the fixed UTC window")
+
+
+class AgentLimitResponse(BaseModel):
+    detail: AgentLimitDetail
 
 
 class CreateSessionResponse(BaseModel):
@@ -15,7 +24,26 @@ class CreateSessionResponse(BaseModel):
     expires_at: datetime | None
 
 
+class AgentQuotaResponse(BaseModel):
+    limit: int = Field(ge=0)
+    used: int = Field(ge=0)
+    reserved: int = Field(ge=0)
+    remaining: int = Field(ge=0)
+    reset_at: AwareDatetime
+
+
+class MessageUsage(BaseModel):
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    estimated: bool
+
+
+CitationResourceType = Literal["activity", "article", "unknown"]
+
+
 class CitationResponse(BaseModel):
+    resource_type: CitationResourceType = "unknown"
+    map_building_id: str | None = None
     rank: int
     information_id: UUID
     title: str | None
@@ -40,6 +68,7 @@ class MessageResponse(BaseModel):
     error_code: str | None = None
     citations: list[CitationResponse] = Field(default_factory=list)
     rating: str | None = None
+    usage: MessageUsage | None = None
     created_at: datetime
     client_request_id: UUID | None = None
     request_id: UUID | None = None
