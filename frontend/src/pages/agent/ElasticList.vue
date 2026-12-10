@@ -34,6 +34,8 @@ function createScroll() {
     // Report while dragging and during momentum, before the next SSE update.
     probeType: 3,
     click: true,
+    // Let citation links keep native mouse, keyboard and modified-click behavior.
+    preventDefaultException: { tagName: /^(INPUT|TEXTAREA|BUTTON|SELECT|AUDIO|A)$/ },
     disableMouse: false,
     disableTouch: false,
     bounce: { top: true, bottom: true, left: false, right: false },

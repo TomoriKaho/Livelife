@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from typing import Any
@@ -487,22 +488,7 @@ def _limit_sources(sources: tuple[RetrievedInformation, ...], max_chars: int):
         if remaining <= 0:
             break
         content = source.content[:remaining]
-        selected.append(
-            RetrievedInformation(
-                id=source.id,
-                title=source.title,
-                source_url=source.source_url,
-                platform=source.platform,
-                source_id=source.source_id,
-                published_at=source.published_at,
-                activity_location=source.activity_location,
-                activity_start_at=source.activity_start_at,
-                activity_end_at=source.activity_end_at,
-                registration_deadline_at=source.registration_deadline_at,
-                content=content,
-                score=source.score,
-            )
-        )
+        selected.append(replace(source, content=content))
         remaining -= len(content)
     return tuple(selected)
 

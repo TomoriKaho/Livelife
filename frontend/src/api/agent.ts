@@ -22,6 +22,8 @@ export interface AgentUsage {
 }
 
 export interface AgentCitation {
+  resource_type?: 'activity' | 'article' | 'unknown';
+  map_building_id?: string | null;
   rank: number;
   information_id: string;
   title: string | null;

@@ -54,11 +54,15 @@ API 前缀为 `/agent`。所有端点（包括创建）必须携带账户接口�
 | 事件 | 数据 | 含义 |
 | --- | --- | --- |
 | `message_start` | `message_id`, `request_id` | 创建回答消息 |
-| `citation` | `rank`, `information_id`, `title`, `source_url`, `platform`, `source_id`, `published_at`, `activity_location`, `activity_start_at`, `activity_end_at`, `registration_deadline_at`, `snippet` | 检索到的来源 |
+| `citation` | `rank`, `information_id`, `resource_type`, `map_building_id`, `title`, `source_url`, `platform`, `source_id`, `published_at`, `activity_location`, `activity_start_at`, `activity_end_at`, `registration_deadline_at`, `snippet` | 检索到的来源 |
 | `delta` | `text` | 新增回答文本 |
 | `usage` | `input_tokens`, `output_tokens`, `estimated` | 本次用量；缺少模型 usage 时按实际发送的消息内容字符数估算 |
 | `done` | `message_id`, `status` | 正常完成 |
 | `error` | `code`, `retryable` | 模型流或服务异常 |
+
+引用是回答时的快照。服务端按公开活动详情的可见性校验同一 `information_id`，可读取的活动标为 `resource_type="activity"`，独立来源文章标为 `article`，其余为 `unknown`。活动的 `map_building_id` 为当时关联的地图建筑 ID，地点未解析时为 null。旧快照缺少这两个字段时按 unknown 和 null 处理。新字段随 SSE、会话历史和同请求重放传递，无需迁移旧消息。
+
+点活动入口时由[公开活动详情](../content_feed/API.md#活动列表与详情)重新读取同一 UUID 的当前状态。取消和改期显示当前事实，404 表示活动不可用；标题、摘录、安全原文链接及历史回答仍按当时的快照展示。站内操作仅来自结构化字段，模型输出仅作文本展示。收藏由用户在活动页面主动操作，沿用[账号收藏接口](../favorites/API.md)。
 
 同一 `client_request_id` 标识同一逻辑提问请求：若已完成（`status="completed"`），服务端直接流式重放已保存的回答、来源引用与用量，不再次调用上游模型、也不重复扣减额度；若仍在有效租约内运行（`status="pending"`），返回 `409 request_in_progress`；若前次请求处于 `failed` 或 `cancelled`（含过期租约自动回收为 `failed`），则在核验并发与额度后原地更新同一对用户/助手消息重新发起生成，不产生重复消息记录；若同一 `client_request_id` 提交不同问题文本，返回 `409 request_conflict`。上游模型流必须收到协议结束信号 `data: [DONE]` 且 `finish_reason` 为 `"stop"`（兼容省略 `finish_reason` 的网关）并产生非空文本才记为 `completed`；未收到 `[DONE]` 的异常 EOF（`model_incomplete_stream`）、达到输出上限 `finish_reason="length"`（`model_length_limit`）、内容过滤 `finish_reason="content_filter"`（`model_content_filtered`）、流内错误帧或超时均保留已收到的部分文本、持久化为 `failed`（消息响应含可选 `error_code`）并发送 `error` 终态事件，不会误标为完成。模型已配置时，即使本轮没有检索到来源，也会将问题和有限历史交给模型，以支持问候、能力介绍和澄清；校园事实仍必须由本轮新检索到的公开记录支撑。历史对话仅用于理解指代和上下文，不能作为事实证据或沿用旧来源。若模型未配置且没有检索来源，返回“我目前没有找到足够的公开资料来回答这个问题。”。
 
