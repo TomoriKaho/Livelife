@@ -293,6 +293,10 @@ export async function verifyProfileConfiguration() {
     const sha = 'a'.repeat(40);
     const config = { backend_mode: 'fixed', backend_sha: sha, api_base_url: `${location.origin}/api/versions/be-${sha}/` };
     previewState.enabled = true; previewState.config = config;
+    // Preview mode scopes the token to backend origin+path, so re-write the fixture token under that key.
+    // writeAuthToken() bumps the session revision, so restore the synthetic user afterwards.
+    writeAuthToken('profile-test-only');
+    authState.user = { id: crypto.randomUUID(), email: 'test@pku.edu.cn' };
     assert((await fetchProfile()).ok, 'Matching backend was rejected');
     for (const response of [null, 'invalid', 'b'.repeat(40)]) {
       fixture.sha = response;
