@@ -70,17 +70,28 @@ export async function verifyAgentAuth() {
 
     select('account-c');
     calls = 0;
-    window.fetch = async () => { calls++; return Response.json({ detail: 'Session expired' }, { status: 401 }); };
+    window.fetch = async input => {
+      const path = new URL(String(input instanceof Request ? input.url : input), location.href).pathname;
+      if (!path.startsWith('/agent/')) return Response.json({ unread: 0, items: [], notifications: [] });
+      calls++;
+      return Response.json({ detail: 'Session expired' }, { status: 401 });
+    };
     await loadAgentSession().catch(() => {});
     assert(calls === 1 && readAuthToken() === null, '401 clears login without creating another anonymous session');
 
     select('account-d');
-    let logoutRelease;
-    window.fetch = () => new Promise(resolve => { logoutRelease = resolve; });
+    // Background notification polling also uses window.fetch, so only hold the logout request
+    // and answer everything else immediately; holding the last resolver only deadlocks logout().
+    const held = [];
+    window.fetch = input => {
+      const path = new URL(String(input instanceof Request ? input.url : input), location.href).pathname;
+      if (path !== '/auth/logout') return Response.json({ unread: 0, items: [], notifications: [] });
+      return new Promise(resolve => { held.push(resolve); });
+    };
     const oldLogout = logout();
-    await waitFor(() => logoutRelease);
+    await waitFor(() => held.length > 0);
     select('account-e');
-    logoutRelease(new Response(null, { status: 204 }));
+    for (const resolve of held) resolve(new Response(null, { status: 204 }));
     await oldLogout;
     assert(readAuthToken() === 'account-e', 'late logout response cannot clear a newer account');
 
