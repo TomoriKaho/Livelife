@@ -35,6 +35,8 @@ LIVELIFE_BRANCH_DB_INTEGRATION=1 <测试venv>/bin/python -m unittest discover -s
 
 ## 回归范围
 
+main 巡检用 `python3 -m unittest discover -s deploy/tests -p test_main_status.py` 检查版本不一致、游客推荐降级/空列表/无效列表及退出码、模型目录错误、索引锁及 worker 退出/迟迟没有完成一轮。后端目录执行 `uv run --locked --group local-db pytest --local-postgres tests/test_capability_status.py`，覆盖缺迁移、过期分类、模型和额度错误，以及在已有 PostgreSQL 上运行只读巡检、停止后保持关闭。课程机 PostgreSQL 子进程集成用例依赖 Linux 的 `fcntl` 和 release 目录布局，仅在 Linux 上配合 `--local-postgres` 运行；其他平台明确跳过，其余数据库巡检用例继续执行。公网与课程机的复查步骤见[main 业务巡检](../README.md#main-业务巡检)。
+
 ### RAG 发布与索引
 
 `test_retrieval_deployment.py` 普通测试覆盖服务器分支启用名单、私有配置校验、模型/聊天/SMTP
@@ -64,6 +66,10 @@ GitHub Runner；通过后才提交课程机任务，后者保留普通回归、�
 运行 `python3 -m unittest discover -s deploy/tests -p test_mail_config.py -v` 和 `python3 -m unittest discover -s deploy/tests -p test_backend_runtime.py -v`。普通测试不连接 SMTP、不发邮件：验证配置缺失时禁用、不读取继承环境及本地 `.env`、私有配置跨 release 保留及原子更新、拒绝非法字段/端口/公开权限/链接、错误与检查输出不披露内容、交互配置隐藏授权码，以及只有 API 子进程接收 SMTP 而迁移和表结构检查不接收。
 
 真实验收必须另在课程机完成[测试邮箱配置](../README.md#自动部署的测试邮箱配置)，核对 main 和 PR 的目标 SHA 与运行模式，重启后验证数据库 readiness，并分别向成员自己的测试地址请求验证码、确认收件并登录；再次部署新 SHA 后确认无需重填配置。未执行服务器安装、SMTP 认证或收信时明确记录未测，不用 `--check` 的格式检查替代。
+
+### Android 稳定入口补包
+
+从仓库根目录执行 `python3 -m unittest discover -s deploy/tests -p test_main_android.py -v`。测试从控制器接收 workflow_run 开始，用临时 SQLite 注册表和构建队列验证前端或后端先完成、后台对账补包、同一候选并发只用一个队列任务与 versionCode、旧前端拒绝发布、纯后端更新复用及关闭网页发布时的检查门槛。另覆盖前端检查期间 main 仅更新后端，在网页开关和后端完成顺序的不同组合下保留原始成功 SHA 并完成补包；前端目录真正变化时不保存或发布旧结果。GitHub、编译、签名和服务器路由使用替身。真实下载、覆盖升级及设备行为另按[真机验收](../../docs/testing.md#真机验收记录)记录。
 
 ### 部署控制的 SSH 复用回归
 

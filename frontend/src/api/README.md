@@ -20,7 +20,7 @@
 
 ## 地图与日历活动查询
 
-[`map-activities.ts`](map-activities.ts) 读取地图 [`GET /locations/activities`](../../../backend/app/api/locations/API.md)，保留位置及明确时刻门槛，排除取消和延期未定。日历使用 [`activities.ts`](activities.ts) 读取公开 [`GET /content/calendar`](../../../backend/app/api/content_feed/API.md)，以北京时间日期窗口查询，不要求定位或地点解析。仅日期、全天、跨日、缺结束、线上和地点未知均按契约展示；未知日期/延期未定单独读取。分页持续至 next_offset=null，按 ID 去重；超过100页明确报错，不把部分结果当完整结果。
+[`map-activities.ts`](map-activities.ts) 读取地图 [`GET /locations/activities`](../../../backend/app/api/locations/API.md)，保留位置及明确时刻门槛，排除取消和延期未定。日历使用 [`activities.ts`](activities.ts) 读取公开 [`GET /content/calendar`](../../../backend/app/api/content_feed/API.md)，以北京时间日期窗口查询，不要求定位或地点解析。仅日期、全天、跨日、缺结束、线上和地点未知均按契约展示；未知日期/延期未定单独读取。日历请求携带 `summary=true`，打开详情时再取完整内容。每页独立计时 15 秒，遇到超时、网络中断、响应正文解析失败或 HTTP 408/502/503/504 时自动重读该页一次。切换日期范围会取消旧请求。分页持续至 next_offset=null，按 ID 去重；超过100页明确报错，不把部分结果当完整结果。
 
 两个请求模块均检查 Android 配置与预览后端 SHA。日历 hook 取消旧窗口请求、拒绝迟到结果、十秒超时，加载/空/错误及重试分开，失败不回填样例。信源按钮对完整结果显示筛选；路由 query 保留月/周、所选日、月份、来源及时间待定模式，详情返回时恢复。详情公开读取 `/content/activities/{UUID}`，十五秒超时；不存在/不可用与读取失败分别提示，不使用演示内容和评论。只渲染纯文本，原文链接只允许 HTTP(S)。收藏复用账户统一状态，匿名浏览不受影响。
 

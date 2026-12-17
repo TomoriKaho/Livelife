@@ -49,7 +49,7 @@ JSON
 | op | 主要输入 | 作用 |
 | --- | --- | --- |
 | web_publish | environment、branch、pr、source_sha、generation、manifest+base64 bundle 或 build_id、target、mode | 校验静态包、保存等待记录、配对成功后原子发布 |
-| web_lookup | environment | 返回状态、网页 URL、版本、API、到期时间及当前检查结果 |
+| web_lookup | environment | 返回状态、网页 URL、版本、API、到期时间及当前检查结果。main 额外返回 latest_frontend_check（最近的前端检查记录，含 source_sha、status、generation；无记录时为 null），网页尚未发布时也可查询 |
 | web_release | environment、generation | 撤销分支和 PR 别名；main 禁止释放 |
 | web_rollback | environment、generation | 恢复上一成功页面及其后端引用 |
 | web_note | environment、component、source_sha、generation、status | 记录经 GitHub 验证的构建状态 |

@@ -134,17 +134,55 @@ const response = await fetch('/events/nearby', {
 
 ### 自采公众号原文
 
-用可见浏览器打开 `https://mp.weixin.qq.com/s/<article-id>` 格式的公开原文，确认正文可见。从 `backend` 目录在已打开该文章标签页的 Playwright CLI 会话中运行以下命令。脚本读取文章文本、标题、发布账号和可解析的发布时间，并记录实际抓取时间。遇到验证页或正文缺失会停止导出。图片另按[海报识别流程](posters/README.md)显式导入，不把公众号文本导出当作 OCR。
+`ingestion/wechat.py` 是离线原文适配器，不提供账号历史接口、登录代理、定时抓取或模型配置。
+公众号名称清单仅用于确定覆盖目标；原文入口应来自微信自己的公开页面、可核实的官方分享或获准导入材料。
+不要用聚合站的列表、接口、摘要或正文扩展来源；遇到验证、权限门槛或正文缺失停止该途径，记录原因。
+官网公告单列来源，不能冒充同名公众号原文；旧样本与本轮近期新增也应分别统计。
+
+用正常可见浏览器打开 `https://mp.weixin.qq.com/s/<article-id>` 或含 `__biz/mid/idx` 的 `/s` 长链接，确认标题、账号和正文可见。
+在已打开原文的 Playwright CLI 会话中运行 `wechat_capture.js`。脚本仅读取公开文章元数据和纯文本，不读取 cookie、登录令牌或私人历史。
+图片另按[海报识别流程](posters/README.md)显式导入，不能把文字导出当作 OCR。
 
 ```bash
+# backend 目录；源材料与结果均在仓库外。按本机 CLI 会话加 -s=<会话名>。
 umask 077
-playwright-cli run-code "$(cat app/services/ingestion/wechat_capture.js)" --raw > /tmp/wechat-article.json
-uv run --locked python -m app.content_demo --wechat-json /tmp/wechat-article.json
+playwright-cli run-code --filename app/services/ingestion/wechat_capture.js > /tmp/wechat-capture.log
+# 当前 CLI 输出含说明文字，不能把整个日志当 JSON 输入。
+python3 - <<'PYCODE'
+import json
+from pathlib import Path
+text = Path('/tmp/wechat-capture.log').read_text()
+result, _ = json.JSONDecoder().raw_decode(text.split('### Result\n', 1)[1].lstrip())
+Path('/tmp/wechat-article.json').write_text(json.dumps(result, ensure_ascii=False))
+PYCODE
+uv run --locked python -m app.services.ingestion.wechat /tmp/wechat-article.json \
+  --output /tmp/wechat-normalized.json
 ```
 
-实测可直读[北京大学人工智能研究院的公众号原文](https://mp.weixin.qq.com/s/l6Yiqi5KvcUJ-M1jetRloQ)。样本经[北大新闻网](https://news.pku.edu.cn/info/3001/3306131.htm)核对后，在本地 JSON 补录 `activity_date`、`activity_location`、`place_id` 和 `raw_payload.event_evidence_url`，开场时刻留空。普通 HTTP 请求两条原文均收到验证页。浏览器方式已验证已知链接的单篇获取，账号历史和增量采集待验证。开源参考 [WeRead Omni](https://github.com/teng-lin/weread-omni) 使用个人微信读书登录读取公众号列表，正文可用性需要独立实测。
+准备入口接受一个 `InformationInput` 对象或最多100篇数组，文件限10MB；整批校验平台、标题、账号、非空正文、URL与身份，拒绝批内重复身份。
+`source_id` 可省略，由原文链接确定；显式提供但不一致时拒绝。长链接使用历史兼容的 `biz:mid:idx`，`sn` 和跟踪参数不参与身份；同一 `mid` 的不同 `idx` 不合并。
+短链接页面若公开提供 `biz/mid/idx`，采集脚本据此输出长链接身份；与已有长链接不一致时停止。
+没有这些元数据的短链接保留旧短链 ID，**不能只凭标题合并短长链接**。旧库中已使用短链 ID 的条目需先核对身份，再走已有修订流程，不直接重复导入为长链记录，以免影响收藏引用。
+URL移除跟踪、会话参数和片段，保留原文身份及可用 `sn`。`published_at` 未可靠解析时为空，不用抓取时间补发布时间。
 
-[北大知道](https://pkuknow.cn/)的公开面板按公众号和北大官网列出信源、收录数，并提供按来源查看和活动日历。实测面板列出 203 个公众号，站内采集流程无法从公开页面核实。本 Demo 的入库数据均直接来自北大官网或公众号原文。
+准备命令不会连接数据库或发布活动，并拒绝携带预填活动时间、地点、坐标关联等推断字段的原文输入；输出文件不能覆盖输入文件。
+实际处理使用项目标准路径，先按[后端说明](../../../README.md#本地数据库自动准备)启动独立开发库、完成迁移并显式导入地点目录，然后：
+
+```bash
+# DATABASE_URL 只指向已迁移的独立开发库；不要复用共享环境配置。
+uv run --locked python -m app.services.content.catalog
+uv run --locked python -m app.services.content.splitting submit /tmp/wechat-normalized.json
+uv run --locked python -m app.services.content.splitting run <job-uuid>
+```
+
+自动拆分需要服务端模型配置，未配置时明确失败，不能宣称完成模型处理。
+无模型时可用下文[#101人工回退](#内部-agent-信息处理101)核对明确的单活动，保留处理人、原文摘录和缺失字段；多活动、取消改期不塞进单活动入口。
+文章数量不等于活动数量；日历核对 `/content/calendar` 的 `information.id`，地图核对 `/locations/activities` 的同一 `id`。
+只有原文明示时刻且地点库唯一匹配、实际能查回的记录才计地图覆盖；无年份、未识别海报、地点歧义、多场次尚未处理均单列待补。
+重复导入应核对 UUID 和记录数，不只检查 HTTP 成功。地图半径查询还须提供新鲜 `timestamp`，见[地图接口](../../api/locations/API.md)。
+
+专项回归：`uv run --locked pytest tests/test_wechat.py tests/test_information.py tests/test_official_events.py`。
+浏览器脚本的合成 DOM 回归需要 Node.js；实际微信访问、真实数据库、模型和前端联调须在 PR 中分别记录，不把替身测试算作采集成功。
 
 ### 课程与教室信源
 

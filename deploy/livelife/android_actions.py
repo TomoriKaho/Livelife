@@ -160,10 +160,7 @@ class AndroidActions:
                     status_run,
                 )
                 return {"status": "released"}
-            if (
-                not force
-                and self.commit(context["branch"])["sha"] != context["source_sha"]
-            ):
+            if not force and not self.android_source_current(context):
                 self.rpc(
                     {
                         "op": "apk_fail",
@@ -225,8 +222,32 @@ class AndroidActions:
             if context["pr"]:
                 self.preview_comment(context["pr"])
 
+    def android_source_current(self, context):
+        head = self.commit(context["branch"])["sha"]
+        if context["environment"] == "main":
+            return self.same_main_frontend(context["source_sha"], head)
+        return head == context["source_sha"]
+
+    def same_main_frontend(self, candidate, head):
+        return candidate == head or self.tree(candidate)["frontend"] == self.tree(head)["frontend"]
+
+    def main_android_source(self, head, checked_frontend):
+        web = self.rpc({"op": "web_lookup", "environment": "main"})
+        if self.web_enabled:
+            # Waiting/failed responses can contain the previous successful page.
+            candidate = web.get("frontend_sha") if web["status"] == "ready" else None
+        elif "latest_frontend_check" in web:
+            check = web["latest_frontend_check"] or {}
+            candidate = check.get("source_sha") if check.get("status") == "success" else None
+        else:
+            # Older registries can still package the frontend that just passed.
+            candidate = checked_frontend
+        if candidate and self.same_main_frontend(sha(candidate), head):
+            return candidate
+        return None
+
     def sync_android(
-        self, branch, commit=None, generation=None, run_id=None, attempt=1
+        self, branch, commit=None, generation=None, run_id=None, attempt=1, *, checked_frontend=None
     ):
         if not self.android_enabled:
             return
@@ -238,9 +259,18 @@ class AndroidActions:
             and context["frontend_changed"]
         ):
             return
-        env = "main" if context["environment"] == "main" else f"pr-{context['pr']}"
-        prior = self.rpc({"op": "apk_lookup", "environment": env})
-        target, mode = self.android_target(context, prior)
+        if branch == "main":
+            candidate = self.main_android_source(commit, checked_frontend)
+            if not candidate:
+                return self.summary({"status": "waiting", "component": "android",
+                                     "reason": "waiting for verified main frontend", "source_sha": commit})
+            context = {**context, "pr": None, "source_sha": candidate}
+            # Pair with the backend tree at current main, even when its frontend
+            # was last published by an earlier commit.
+            target, mode = self.resolve_web_backend(context)
+        else:
+            prior = self.rpc({"op": "apk_lookup", "environment": f"pr-{context['pr']}"})
+            target, mode = self.android_target(context, prior)
         if target is None:
             self.summary(
                 {
@@ -255,10 +285,10 @@ class AndroidActions:
             context,
             target,
             mode,
-            generation or self.generation,
+            self.generation if branch == "main" else (generation or self.generation),
             run_id or int(os.environ["GITHUB_RUN_ID"]),
             attempt,
-            force=attempt > 1,
+            force=branch != "main" and attempt > 1,
         )
 
     def manual_android(self, inputs):

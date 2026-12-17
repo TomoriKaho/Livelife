@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="160" viewBox="0 0 256 160" shape-rendering="crispEdges">
+  <defs>
+    <pattern id="meadow" width="19" height="15" patternUnits="userSpaceOnUse">
+      <path fill="#a9ca5c" d="M0 0h19v15H0z"/>
+      <path fill="#97bd53" d="M1 4h3v1H1zM9 11h1v2H8v-1H7v-1zM17 2h2v1h-2z"/>
+      <path fill="#c2d974" d="M4 7h2v1H4zM14 9h3v1h-3z"/>
+    </pattern>
+    <pattern id="waves" width="22" height="11" patternUnits="userSpaceOnUse">
+      <path fill="#399fc2" d="M0 0h22v11H0z"/>
+      <path fill="#49b5ce" d="M1 2h7v1H1zM5 3h6v1H5zM15 8h5v1h-5z"/>
+      <path fill="#88d9da" d="M1 2h3v1H1zM16 7h2v1h-2z"/>
+    </pattern>
+    <pattern id="pavers" width="7" height="5" patternUnits="userSpaceOnUse">
+      <path fill="#f6dea2" d="M0 0h7v5H0z"/><path fill="#eac88d" d="M0 4h3v1H0zM4 1h3v1H4z"/>
+    </pattern>
+    <g id="oak">
+      <path fill="#799f48" d="M3 19h13v2H3zM6 21h8v1H6z"/>
+      <path fill="#62482f" d="M7 12h5v9H7z"/><path fill="#be8a47" d="M8 15h2v5H8z"/>
+      <path fill="#29583b" d="M6 0h6v2h3v2h2v4h2v6h-2v3h-4v2H6v-2H3v-2H1V8h2V4h3z"/>
+      <path fill="#48854b" d="M6 2h6v2h3v4h2v5h-3v3H7v-2H4v-3H3V8h2V5h1z"/>
+      <path fill="#79a946" d="M7 2h4v2h2v3h2v3h-3v3H7v-2H4V7h2V5h1z"/>
+      <path fill="#a8c955" d="M7 3h4v2H8v2H6V5h1zM5 8h3v2H5zM11 8h2v2h-2z"/>
+    </g>
+    <g id="pine">
+      <path fill="#769747" d="M1 22h12v2H1z"/><path fill="#795533" d="M6 15h3v8H6z"/>
+      <path fill="#27583f" d="M6 0h3v4h2v3h1v3h-1v2h2v4h2v3h-4v2H4v-2H0v-3h2v-4h2v-2H3V7h2V4h1z"/>
+      <path fill="#49854d" d="M6 3h2v5h2v2H8v2h2v3h2v2H7v2H3v-3h2v-4H4v-2h2z"/>
+      <path fill="#80a955" d="M6 5h1v3H6zM5 11h2v2H5zM3 16h3v2H3z"/>
+    </g>
+    <g id="flowers">
+      <path fill="#537e3e" d="M0 5h3v2H0zM2 3h1v2H2zM6 4h1v2H6zM7 5h2v1H7z"/>
+      <path fill="#fff2c0" d="M1 1h3v3H1z"/><path fill="#eb9672" d="M5 2h3v2H5z"/><path fill="#deab46" d="M2 2h1v1H2z"/>
+    </g>
+    <g id="house">
+      <path fill="#8aa44d" d="M-1 20h32v4H-1z"/>
+      <path fill="#694f3f" d="M2 6h25v15H2z"/><path fill="#e9c995" d="M3 8h22v12H3z"/>
+      <path fill="#fff0c8" d="M4 9h19v3H4z"/><path fill="#967958" d="M22 9h3v11h-3z"/>
+      <path fill="#543c35" d="M0 7h2V5h2V3h2V1h16v2h2v2h2v2h3v3H0z"/>
+      <path fill="#ac5944" d="M2 7h2V5h2V3h15v2h3v2h2v1H2z"/><path fill="#de8955" d="M7 2h14v2H7zM4 6h17v1H4z"/>
+      <path fill="#694f3f" d="M4 11h5v6H4zM19 11h4v6h-4zM12 13h5v7h-5z"/>
+      <path fill="#8ab3b1" d="M5 12h2v3H5zM20 12h2v3h-2z"/>
+      <path fill="#f4deb4" d="M9 10h2v9H9zM17 10h2v9h-2z"/><path fill="#c19c70" d="M1 20h27v2H1zM9 22h11v1H9z"/>
+    </g>
+    <g id="grove"><use href="#pine" x="11" y="-3"/><use href="#oak" x="21" y="1"/><use href="#oak" y="4"/><use href="#pine" x="15" y="10"/></g>
+    <path id="lanes" d="M-9 120 30 106 60 90 91 95 115 104 145 108 177 108 206 94 265 73 M21 167 34 139 60 115 60 90 59 60 44 38 48 12 58 -8 M95 166 115 140 115 104 122 81 133 63 130 41 111 21 100 -8 M174 167 172 144 177 108 189 92 M162 -8 166 16 187 28 218 30 246 17 263 19 M30 106 16 83 -7 74 M60 115 80 132 115 140 145 148 172 144 215 130 261 136"/>
+    <path id="lake" d="M171 38h22v3h13v-3h19v-5h16v5h8v8h-4v9h-8v7h-15v5h-14v9h-9v8h-19v5h-21v-3h-12v-5h-8v-9h4v-9h10v-6h8V46h10z"/>
+  </defs>
+  <path fill="url(#meadow)" d="M0 0h256v160H0z"/>
+  <use href="#lanes" fill="none" stroke="#86a14d" stroke-width="10"/>
+  <use href="#lanes" fill="none" stroke="#c99d6e" stroke-width="8"/>
+  <use href="#lanes" fill="none" stroke="url(#pavers)" stroke-width="6"/>
+  <use href="#lake" fill="#a58253" stroke="#97b84f" stroke-width="7"/>
+  <use href="#lake" fill="url(#waves)" stroke="#80cbb9" stroke-width="2"/>
+  <path fill="#e3dd6d" d="M164 73h5v2h-5zM171 76h3v1h-3zM226 48h4v2h-4z"/>
+  <g fill="#afe7df"><path d="M179 54h9v1h-9zM174 55h4v1h-4zM191 76h6v1h-6z"/></g>
+  <g><use href="#grove" x="-8" y="-10"/><use href="#grove" x="62" y="-11"/><use href="#grove" x="115" y="-14"/><use href="#house" x="190" y="2"/><use href="#grove" x="222" y="-10"/>
+    <use href="#oak" x="16" y="22"/><use href="#house" x="72" y="19"/><use href="#pine" x="144" y="18"/><use href="#oak" x="153" y="25"/><use href="#flowers" x="91" y="46"/>
+    <use href="#grove" x="-9" y="44"/><use href="#house" x="33" y="61"/><use href="#oak" x="64" y="56"/><use href="#house" x="95" y="54"/><use href="#pine" x="126" y="44"/>
+    <use href="#flowers" x="82" y="76"/><use href="#pine" x="130" y="81"/><use href="#oak" x="209" y="69"/><use href="#flowers" x="153" y="94"/><use href="#grove" x="236" y="52"/>
+    <use href="#oak" x="4" y="84"/><use href="#flowers" x="32" y="89"/><use href="#grove" x="68" y="98"/><use href="#house" x="194" y="100"/><use href="#pine" x="225" y="95"/>
+    <use href="#house" x="4" y="124"/><use href="#grove" x="39" y="133"/><use href="#flowers" x="72" y="123"/><use href="#oak" x="121" y="109"/><use href="#house" x="141" y="118"/><use href="#flowers" x="180" y="129"/>
+    <use href="#oak" x="84" y="143"/><use href="#grove" x="124" y="145"/><use href="#grove" x="196" y="138"/><use href="#oak" x="239" y="118"/></g>
+</svg>

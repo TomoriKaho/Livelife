@@ -1,6 +1,8 @@
 <script setup>
 import { RouterLink } from 'vue-router';
 import AppIcon from './AppIcon.vue';
+import PixelNavIcon from '../themes/pixel/PixelNavIcon.vue';
+import { appearance } from '../themes/appearance';
 defineProps({ active: { type: String, default: '' } });
 const items = [
   { key: 'map', label: '活动地图', icon: 'map' },
@@ -15,7 +17,7 @@ const items = [
   <nav v-sketch class="bottom-nav pencil-fill" data-pencil="yellow" aria-label="主导航">
     <RouterLink v-for="item in items" :key="item.key" v-sketch class="nav-item" :to="`/${item.key}`" :data-nav="item.key"
       :aria-current="active === item.key ? 'page' : undefined" :data-pencil="active === item.key ? 'blue' : undefined">
-      <AppIcon :name="item.icon" /><span>{{ item.label }}</span>
+      <PixelNavIcon v-if="appearance === 'pixel'" :name="item.icon" /><AppIcon v-else :name="item.icon" /><span>{{ item.label }}</span>
     </RouterLink>
   </nav>
 </template>

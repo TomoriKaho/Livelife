@@ -23,6 +23,7 @@ import FavoriteButton from '../components/FavoriteButton.vue';
 import { fetchActivity, activityLabels, activityLocationLabel, safeSource } from '../api/activities';
 import { timeLabel } from './calendar/time';
 import { createDetailLoader, emptyDetailState } from './detail/load';
+import { activityMapRoute } from './map/activity-route';
 const route = useRoute(), router = useRouter();
 const state = ref(emptyDetailState());
 const detail = computed(() => state.value.detail);
@@ -31,6 +32,7 @@ const errorTitle = computed(() => ({ 'invalid-link': '活动链接不完整', un
 const formatTimestamp = (value: string) => Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hour12: false }).format(new Date(value)) : '未知';
 const factTime = (value: unknown) => typeof value !== 'string' ? '日期或时间未提供' : /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}（时刻未提供）` : Number.isFinite(Date.parse(value)) ? `${formatTimestamp(value)}（北京时间）` : '日期或时间未提供';
 const item = computed(() => detail.value?.information);
+const mapRoute = computed(() => activityMapRoute(item.value?.id, item.value?.place?.building_id));
 const originalContent = computed(() => item.value?.content.split('\n[活动变更依据]\n', 1)[0].trim() || '暂无活动说明');
 const sourceLinks = computed(() => {
   const entries = [{ source_url: item.value?.source_url, title: item.value?.source_name || '活动来源原文', platform: item.value?.platform }, ...(detail.value?.sources || [])];
@@ -64,7 +66,10 @@ onBeforeUnmount(loader.dispose);
         <div><dt>参与方式</dt><dd>{{ attendanceLabel }}</dd></div>
         <div><dt>报名说明</dt><dd>{{ detail.registration_text || '未提供报名说明' }}</dd></div>
       </dl>
-      <FavoriteButton :id="item.id" :platform="item.platform" />
+      <div class="detail-actions">
+        <FavoriteButton :id="item.id" :platform="item.platform" />
+        <RouterLink v-if="mapRoute" v-sketch class="sketch map-link" data-pencil="blue" :to="mapRoute">前往地图</RouterLink>
+      </div>
       <h2>原始活动说明</h2>
       <p class="body">{{ originalContent }}</p>
       <section class="detail-source" aria-label="活动来源">
@@ -101,6 +106,8 @@ onBeforeUnmount(loader.dispose);
 .detail-page { display: flex; flex-direction: column; gap: 14px; padding: 6px 0 24px; }
 .back { align-self: flex-start; min-width: 64px; min-height: 44px; padding: 8px 16px; border: 0; background: transparent; }
 .detail-card { padding: 20px; min-width: 0; }
+.detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.map-link { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; color: var(--ink); font-size: 12px; text-decoration: none; }
 .detail-eyebrow { font-size: 11px; letter-spacing: .1em; color: var(--muted); }
 .detail-facts { display: grid; gap: 12px; margin: 20px 0; }
 .detail-facts div { min-width: 0; display: grid; gap: 3px; }

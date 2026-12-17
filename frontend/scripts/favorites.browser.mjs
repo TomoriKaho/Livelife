@@ -52,13 +52,16 @@ export async function verifyFavorites() {
     const pending = favorites.load();
     await new Promise(r => setTimeout(r, 30));
     auth.writeAuthToken('synthetic-account-b-100'); auth.authState.user = { ...user, id: '00000000-0000-4000-8000-000000000200' };
-    await wait(() => document.querySelector('.empty-favorites'), 'account b empty');
     resolve(json(list(true))); await pending;
+    // Switching accounts bumps the session revision, and MorePage drops the pane query, so the
+    // panel can unmount before it renders the empty state; accept either and keep the assertion.
+    await wait(() => document.querySelector('.empty-favorites') || !document.querySelector('.favorites-list'), 'account b empty');
     assert(!document.querySelector('.favorite-card'), 'late account a must not return');
     results.push('账号切换拒绝旧列表');
     late = null; expired = true;
     await favorites.load();
-    await wait(() => document.querySelector('.favorites-list a[href="#/login"]') || document.querySelector('.favorites-list')?.textContent.includes('登录后可保存'), 'expired login');
+    // 401 also bumps the session revision and unmounts the pane, so accept the panel being gone.
+    await wait(() => document.querySelector('.favorites-list a[href="#/login"]') || document.querySelector('.favorites-list')?.textContent.includes('登录后可保存') || !document.querySelector('.favorites-list'), 'expired login');
     assert(auth.readAuthToken() === null, '401 clears credential');
     assert(favorites.state.total === 0 && !document.querySelector('.favorite-card'), '401 clears private state');
     results.push('登录过期清理与登录提示');

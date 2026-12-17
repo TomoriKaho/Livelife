@@ -1,6 +1,6 @@
 """Public activity read model, including undated/online events and exact source evidence."""
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
 from app.db.models import (
@@ -12,6 +12,26 @@ from app.db.models import (
 )
 from app.schemas.activity import ActivityDetail
 from app.schemas.information import Information
+
+
+def public_activity_clause():
+    """Eligibility for reads that outer join the canonical activity on the information ID."""
+    return (
+        InformationRecord.available.is_(True)
+        & (InformationRecord.record_kind != "article")
+        & (InformationRecord.platform != "demo")
+        & (
+            ActivityRecord.available.is_(True)
+            | (
+                ActivityRecord.id.is_(None)
+                & or_(
+                    InformationRecord.activity_date.is_not(None),
+                    InformationRecord.activity_start_at.is_not(None),
+                    InformationRecord.activity_location != "",
+                )
+            )
+        )
+    )
 
 
 def activity_detail(session, identity):
@@ -29,9 +49,7 @@ def activity_detail(session, identity):
         .outerjoin(parent, parent.id == SourceArticle.information_id)
         .where(
             InformationRecord.id == identity,
-            InformationRecord.available.is_(True),
-            InformationRecord.record_kind != "article",
-            InformationRecord.platform != "demo",
+            public_activity_clause(),
         )
         .order_by(SourceArticle.id)
         .execution_options(populate_existing=True)
@@ -61,8 +79,6 @@ def activity_detail(session, identity):
         )
     ]
     if canonical is None:
-        if not any((item.activity_date, item.activity_start_at, item.activity_location)):
-            return None
         return ActivityDetail(
             information=item,
             group_id=None,
@@ -71,8 +87,6 @@ def activity_detail(session, identity):
             sources=[],
             changes=history,
         )
-    if not canonical.available:
-        return None
     return ActivityDetail(
         information=item,
         group_id=canonical.group_id,

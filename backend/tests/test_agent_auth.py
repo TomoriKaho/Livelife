@@ -627,6 +627,57 @@ def test_postgres_concurrent_sessions_share_one_active_budget(request, tmp_path)
 
 
 @pytest.mark.anyio
+async def test_idle_model_stream_sends_keepalives_until_its_first_delta(tmp_path, monkeypatch):
+    app, database = make_api_app(tmp_path, monkeypatch, model=True)
+    release_model = asyncio.Event()
+    calls = 0
+    heartbeats = 0
+
+    async def slow_completion(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        await release_model.wait()
+        yield "最终回答", None
+
+    # Observe actual response chunks before httpx buffers them into a finished response.
+    async def observed_app(scope, receive, send):
+        async def observe(message):
+            nonlocal heartbeats
+            await send(message)
+            if message.get("body") == b": keep-alive\n\n":
+                heartbeats += 1
+                if heartbeats == 2:
+                    release_model.set()
+
+        await app(scope, receive, observe)
+
+    monkeypatch.setattr("app.api.agent.router.SSE_HEARTBEAT_SECONDS", 0.1)
+    monkeypatch.setattr("app.api.agent.router.stream_completion", slow_completion)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=observed_app), base_url="http://test"
+        ) as client:
+            sid = (await client.post("/agent/sessions", headers=headers())).json()["session_id"]
+            async with asyncio.timeout(8):
+                response = await client.post(
+                    f"/agent/sessions/{sid}/messages/stream",
+                    headers=headers(),
+                    json={"content": "hello", "client_request_id": str(uuid4())},
+                )
+            assert response.status_code == 200
+            assert calls == 1 and heartbeats == 2
+            assert response.text.index(": keep-alive") < response.text.index("event: delta")
+            assert "event: done" in response.text
+            messages = (await client.get(f"/agent/sessions/{sid}", headers=headers())).json()[
+                "messages"
+            ]
+            assert len(messages) == 2
+            assert messages[1]["status"] == "completed" and messages[1]["content"] == "最终回答"
+    finally:
+        database.close()
+
+
+@pytest.mark.anyio
 async def test_continuously_producing_model_obeys_total_deadline(tmp_path, monkeypatch):
     from dataclasses import replace
 

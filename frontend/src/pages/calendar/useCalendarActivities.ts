@@ -1,13 +1,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 
-import { fetchCalendar, activityLocationLabel, type ActivityDetail } from '../../api/activities';
-import { occursOn, clockOf, timeLabel, dayOf, nextDayCheck, weekPlacement } from './time';
+import { fetchCalendar, activityLocationLabel, type CalendarSummary } from '../../api/activities';
+import { occursOn, clockOf, timeLabel, gridPlacement, dayOf, nextDayCheck } from './time';
 import { onNativeResume } from '../../platform/android-navigation';
 
 const styles = [
   { pencil: 'pink', icon: 'speaker' }, { pencil: 'mint', icon: 'music' }, { pencil: 'lavender', icon: 'people' },
 ];
-export function calendarEvent(detail: ActivityDetail) {
+export function calendarEvent(detail: CalendarSummary) {
   const item = detail.information;
   return { ...item, start: item.activity_start_at ? clockOf(item.activity_start_at) : null,
     end: item.activity_end_at ? clockOf(item.activity_end_at) : null,
@@ -24,9 +24,12 @@ export function useCalendarActivities(start: Ref<string>, end: Ref<string>, unda
   const filters = computed(() => [{ id: 'all', label: '全部', pencil: 'yellow', icon: 'people' }, ...publishers.value]);
   const categoryOf = (event: Event) => publishers.value.find(p => p.id === event.platform) || filters.value[0];
   const eventsOn = (key: string, category = 'all') => events.value.filter(e => (undated.value || occursOn(e, key)) && (category === 'all' || e.platform === category));
-  const marksOn = (key: string, category = 'all') => [...new Map(eventsOn(key, category).map(e => [e.platform, categoryOf(e)])).values()];
-  const chipAt = (key: string, hour: number, category = 'all') => eventsOn(key, category).filter(e => weekPlacement(e, key) === 'timed' && e.start && e.activity_start_at && dayOf(e.activity_start_at) === key && hour === Math.floor(Number(e.start.slice(0, 2)) / 2) * 2);
-  const floatingOn = (key: string, category = 'all') => eventsOn(key, category).filter(e => weekPlacement(e, key) === 'floating');
+  const marksOn = (key: string, category = 'all') => {
+    const marked = eventsOn(key, category).filter(event => gridPlacement(event, key) !== null);
+    return [...new Map(marked.map(event => [event.platform, categoryOf(event)])).values()];
+  };
+  const chipAt = (key: string, hour: number, category = 'all') => eventsOn(key, category).filter(e => gridPlacement(e, key) === 'timed' && e.start && hour === Math.floor(Number(e.start.slice(0, 2)) / 2) * 2);
+  const floatingOn = (key: string, category = 'all') => eventsOn(key, category).filter(e => gridPlacement(e, key) === 'floating');
   let clockTimer: number, refreshTimer: number;
   async function reload() {
     clearTimeout(refreshTimer);
@@ -34,13 +37,6 @@ export function useCalendarActivities(start: Ref<string>, end: Ref<string>, unda
     controller?.abort();
     const active = new AbortController(); controller = active;
     error.value = ''; loading.value = true;
-    const timeout = setTimeout(() => {
-      if (current !== generation) return;
-      generation++;
-      active.abort();
-      error.value = '活动读取超时，请重试。';
-      loading.value = false;
-    }, 10_000);
     try {
       const result = await fetchCalendar(start.value, end.value, active.signal, undated.value);
       if (current === generation) {
@@ -50,7 +46,6 @@ export function useCalendarActivities(start: Ref<string>, end: Ref<string>, unda
     } catch (cause) {
       if (current === generation) error.value = cause instanceof Error ? cause.message : '活动读取失败。';
     } finally {
-      clearTimeout(timeout);
       if (current === generation) loading.value = false;
     }
   }
