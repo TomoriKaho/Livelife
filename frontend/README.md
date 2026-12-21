@@ -174,7 +174,7 @@ npm run preview
 
 布局回归：在 Vite 页面进入“我的”等显示底部导航的页面，在 Console 执行 `await (await import('/scripts/viewport-scroll.browser.mjs')).verifyViewportScroll()`，检查无安全区及上下 40/34px 安全区时外壳铺满视口、页眉仅单次偏移安全区高度、内容可滚动且导航位置不变。另在 Android 上反复上滑、下拉内容至边界，确认导航不移动、顶部不露白；切换页面、系统浅色/深色模式、横竖屏及键盘弹出收起后重复检查。
 
-手机浏览器预览先构建，再执行 `npm run preview:phone`，使用电脑局域网 IP 和 8766 端口访问；网络与防火墙需允许连接。Android 工程位于 android/，SDK、IDE、本地 debug 和分发包步骤见[Android 教程](android/README.md)。网页演示的数据边界见[架构说明](../docs/architecture.md#首阶段结构与数据边界)。
+手机浏览器预览先构建，再执行 `npm run preview:phone`，使用电脑局域网 IP 和 8766 端口访问；网络与防火墙需允许连接。Android 工程位于 android/，SDK、IDE、本地 debug 和分发包步骤见[Android 教程](android/README.md)。网页演示的数据边界见[架构说明](../docs/architecture.md#当前结构与数据边界)。
 
 
 ## 登录注册布局与验证

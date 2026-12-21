@@ -1,6 +1,6 @@
 # 后端开发
 
-后端使用 FastAPI 和 Pydantic，采用模块化单体。当前提供 `GET /test/hello`、存活与数据库就绪检查、[校园邮箱账号与会话 API](app/api/accounts/API.md)、[Agent 对话 API](app/api/agent/API.md)，[地图活动查询 API](app/api/locations/API.md)、[活动收藏 API](app/api/favorites/API.md)、[用户反馈 API](app/api/feedback/API.md)，以及[通用信息系统](app/services/content/README.md)的内部采集协议、持久化与查询服务。Agent 模型调用只有在环境提供凭证后可用；公众号样本、地点解析和附近查询可通过[本地 Demo](app/services/content/README.md#运行本地-demo)运行。HTTP 契约见[连通性检查 API](app/api/demo/API.md)、[健康检查 API](app/api/health/API.md)、[账户与认证 API](app/api/accounts/API.md)和[Agent API](app/api/agent/API.md)，共享约定与接口索引见[API 入口](../docs/api.md)，整体技术路线见[架构说明](../docs/architecture.md)。
+后端使用 FastAPI 和 Pydantic，采用模块化单体。当前提供 `GET /test/hello` 与健康检查，以及账户、内容/活动、地图活动查询、收藏、反馈、偏好、推荐、通知与 Agent 等业务接口，并包含[通用信息系统](app/services/content/README.md)的采集导入、持久化与查询服务。Agent 模型调用只有在环境提供凭证后可用；地点解析和附近查询可通过[本地 Demo](app/services/content/README.md#运行本地-demo)运行。接口索引与共享约定见 [API 入口](../docs/api.md)，整体技术路线见[架构说明](../docs/architecture.md)。
 
 ## 后端安装、启动与检查
 
@@ -197,68 +197,59 @@ uv run --locked --group local-db python -m app.dev --port 18000 --reload
 
 ## 目录职责与请求处理
 
-- `app/main.py`：创建应用、生命周期和 CORS；`app/api/router.py`：统一注册账号、Agent、hello 和健康检查 router。
+- `app/main.py`：创建应用、生命周期和 CORS；`app/api/router.py`：统一注册各业务模块 router（accounts、agent、content_feed、favorites、feedback、preferences、profile、recommendations、notifications、locations、health、demo）。
 - `app/dev.py`、`app/db/local.py`：本地开发启动入口、专属 PostgreSQL 生命周期和自动迁移；预览受信启动器准备测试库后仍运行 `app.main:app`。
-- `app/api/`：按模块组织路由包，`accounts/` 提供校园邮箱注册、登录、修改密码、登出和当前用户查询，`agent/` 提供账户所属会话与对话；模块 `API.md` 维护契约；`app/schemas/`：Pydantic 请求与响应模型。
+- `app/api/`：按模块组织路由包（`accounts/` 账户与认证、`agent/` 长期多会话对话、`content_feed/` 公开文章与活动、`favorites/` 活动与文章收藏、`feedback/`、`preferences/`、`profile/`、`recommendations/`、`notifications/`、`locations/`、`health/`、`demo/`），模块 `API.md` 维护契约；`app/schemas/`：Pydantic 请求与响应模型。
 - `app/core/`：配置；`app/db/`：Engine、Session 工厂、UTC 时间类型及请求依赖；`app/db/models/`：共享 ORM Base 与信息模型。
-- `app/services/`：按业务域组织服务用例，`content/` 实现信息汇总和提供，`ingestion/` 定义信源适配协议；`app/repositories/sql/`：集中信息查询与原子写入。
+- `app/services/`：按业务域组织服务用例（accounts、agent、content、favorites、feedback、ingestion、locations、notifications、preferences、reactions、recommendations、retrieval；其中 `reactions/` 仅有职责说明，尚无路由）；`app/repositories/sql/`：集中信息查询与原子写入。
 - `alembic.ini`、`migrations/`：迁移配置、环境与版本脚本，导入完整模型 metadata。
 - `tests/`：账号与会话、接口、CORS、健康检查、信息服务和迁移测试。
 
-当前已实现的路由模块如下；`demo` 是代码模块名，对外路径仍为 `/test/hello`：
+当前已实现的路由模块与对应 `API.md` 如下（`demo` 是代码模块名，对外路径仍为 `/test/hello`）；各模块契约以 [API 入口](../docs/api.md) 的索引为准：
 
 ```text
 app/api/
-├── __init__.py
 ├── router.py             # 汇总注册各模块 router
-├── accounts/
-│   ├── router.py         # 校园邮箱认证接口
-│   └── API.md
-├── agent/
-│   ├── router.py         # 用户会话与 Agent 对话
-│   └── API.md
-├── demo/
-│   ├── __init__.py
-│   ├── router.py         # hello 连通性检查
-│   └── API.md
-├── feedback/
-│   ├── router.py         # 登录反馈提交与幂等回执
-│   └── API.md
-├── health/
-│   ├── __init__.py
-│   ├── router.py         # 存活与数据库就绪检查
-│   └── API.md
-└── profile/
-    ├── __init__.py
-    ├── router.py         # 兴趣标签目录与当前用户资料
-    ├── deps.py           # 复用账户模块的真实登录态
-    └── API.md
+├── accounts/             # 校园邮箱注册、登录、改密、重置、注销与会话
+├── agent/                # 账户所属长期会话、对话与额度
+├── content_feed/         # 公开文章、活动详情、日历窗口
+├── demo/                 # hello 连通性检查
+├── favorites/            # 活动收藏与文章收藏（articles.py）
+├── feedback/             # 反馈提交、回执、本人历史与进度
+├── health/               # 存活与数据库就绪检查
+├── locations/            # 地点与附近活动查询
+├── notifications/        # 应用内通知与本地提醒计划
+├── preferences/          # 兴趣、身份、数据使用与提醒偏好
+├── profile/              # 兴趣标签目录与当前用户资料
+└── recommendations/      # 公开内容候选与原文兴趣分类
 ```
 
-Agent 路由位于 `app/api/agent/`，会话和模型服务位于 `app/services/agent/`；相关短期会话、用户额度与 IP 限额表通过 Alembic 管理。
+Agent 路由位于 `app/api/agent/`，会话和模型服务位于 `app/services/agent/`；对话历史、引用快照、每日额度与 IP 限额表通过 Alembic 管理。
 
-公开信息检索的模型配置、独立服务启动、索引 worker、重建和故障降级见[检索模块](app/services/retrieval/README.md)。默认使用覆盖全库的关键词检索，配置 `RETRIEVAL_MODE=hybrid` 后合并向量候选。迁移 `0009_hybrid_retrieval` 要求 PostgreSQL 可用的 pgvector 扩展及启用权限，即使暂未启用模型也应先检查迁移前提；共享服务器尚未安装/启用本任务的模型与 worker，部署状态见[部署入口](../docs/deployment.md#当前实施状态)。
+公开信息检索的模型配置、独立服务启动、索引 worker、重建和故障降级见[检索模块](app/services/retrieval/README.md)。默认使用覆盖全库的关键词检索，配置 `RETRIEVAL_MODE=hybrid` 后合并向量候选。迁移 `0009_hybrid_retrieval` 要求 PostgreSQL 可用的 pgvector 扩展及启用权限，即使暂未启用模型也应先检查迁移前提；模型与 worker 的实际启用范围与证据见[部署入口](../docs/deployment.md#当前实施状态)。
 
 需要数据库的路由通过 `app/db/dependencies.py` 的 `get_session` 获取 Session；未配置时返回 HTTP 503。依赖在请求结束时关闭 Session，不负责提交事务。后续业务用例显式接收 Session，并负责提交或回滚；repository 只执行数据操作，不提交事务。
 
 ### 服务职责
 
-`content/` 和 `ingestion/` 已实现[信息系统内部契约](app/services/content/README.md)，其他包目前只有职责说明。跨模块产品规则以[架构说明](../docs/architecture.md#模块边界)和模块契约为准。
+各业务服务包按模块契约实现；[信息系统内部契约](app/services/content/README.md)见 `content/` 与 `ingestion/`，`reactions/` 目前只有职责说明（无表与路由）。跨模块产品规则以[架构说明](../docs/architecture.md#模块边界)和模块契约为准。
 
 | 服务包 | 职责方向 |
 | --- | --- |
-| `accounts/` | 账户、登录凭据校验、会话生命周期和身份查询 |
+| `accounts/` | 账户、登录凭据校验、会话生命周期、登录限流与身份查询 |
 | `preferences/` | 用户资料、兴趣标签、个性化设置及通知偏好 |
-| `content/` | 通用信息保存与查询；`processing/` 提供独立模型提取候选、原文证据校验和人工确认新增 |
+| `content/` | 通用信息保存与查询；`processing/` 提供独立模型提取候选、原文证据校验与人工确认；`posters/` 提供海报 OCR/二维码识别 |
 | `locations/` | 地点查询及附近活动检索 |
-| `favorites/` | 活动收藏、取消收藏和列表查询 |
-| `reactions/` | 表情表态、表情与分数映射及聚合结果 |
-| `agent/` | 问题处理、基于资料的回答、来源引用和历史对话 |
-| `ingestion/` | 已实现信源适配协议与批次导入入口；真实渠道、调度及自动提取后续接入 |
-| `recommendations/` | 按偏好筛选内容及生成可解释候选 |
-| `notifications/` | 提醒计划、设备关联、推送请求及送达记录 |
+| `favorites/` | 活动与文章收藏、取消收藏和列表查询 |
+| `feedback/` | 反馈提交、幂等回执、本人历史与进度、维护状态流转 |
+| `reactions/` | 表情表态、表情与分数映射及聚合结果（仅职责说明，未实现） |
+| `agent/` | 问题处理、基于资料的回答、来源引用和长期历史对话 |
+| `ingestion/` | 已实现信源适配协议与批次导入入口；官网三信源显式采集与公众号原文离线导入已接入，持续调度与自动发现后续（#111） |
+| `recommendations/` | 按偏好筛选内容及生成可解释候选；`worker.py` 复用内容处理任务生成公开原文兴趣分类并更新应用内通知 |
+| `notifications/` | 应用内通知与 Android 本地提醒计划；本期无远程系统推送 |
+| `retrieval/` | 关键词与可选 pgvector 混合检索、索引构建与故障降级 |
 
-新增业务先按[契约协作流程](../docs/api.md#接口契约协作)确认接口，再创建 `app/api/<模块>/` 路由包及同目录的 `API.md`，按需要添加 schema、服务用例、repository 与模型。现有空业务路由文件尚未注册，不提供对应 API。各模块契约从公共入口链接，组织方法见[接口指南](../docs/api.md#模块契约怎么组织)。采集与推荐的独立 worker 在实际任务需要时创建，可复用服务与数据访问层，不在请求内执行长时间采集。
+新增业务先按[契约协作流程](../docs/api.md#接口契约协作)确认接口，再创建 `app/api/<模块>/` 路由包及同目录的 `API.md`，按需要添加 schema、服务用例、repository 与模型。现有空业务路由文件尚未注册，不提供对应 API。各模块契约从公共入口链接，组织方法见[接口指南](../docs/api.md#模块契约怎么组织)。推荐分类与应用内通知、检索索引等独立 worker 已提供（见[个性化推荐与本地提醒](#个性化推荐与本地提醒)与[检索模块](app/services/retrieval/README.md)），复用服务与数据访问层，不在请求内执行长时间任务。
 
 ## 账号活动收藏联调
 
