@@ -105,6 +105,16 @@ test('session restoration preserves credentials on a transient failure and drops
   assert.equal(tab.authState.phase, 'anonymous');
 });
 
+test('a 401 from a mismatched preview backend cannot invalidate a session', async () => {
+  const tab = setup({ config: own, fetch: () => new Response(null, {
+    status: 401, headers: { 'X-Livelife-Backend-SHA': 'c'.repeat(40) },
+  }) });
+  tab.writeAuthToken('test-session', true);
+  assert.equal(await tab.restoreSession(), null);
+  assert.equal(tab.readAuthToken(), 'test-session');
+  assert.equal(tab.authState.phase, 'retryable');
+});
+
 test('one in-flight restoration is shared and a retryable session does not send a password change', async () => {
   let calls = 0;
   let release;
@@ -140,4 +150,63 @@ test('one in-flight restoration is shared and a retryable session does not send 
   await assert.rejects(() => blocked.changePassword('current-password', 'next-password-1'), /尚未确认/);
   assert.equal(attempts, 1);
   assert.equal(blocked.readAuthToken(), 'kept-session');
+});
+
+test('the first restore after a storage change verifies the new account independently of late responses', async () => {
+  for (const status of [200, 401, 503]) {
+    const localStorage = storage();
+    const writer = setup({ localStorage });
+    const calls = [];
+    let releaseA;
+    const tab = setup({ localStorage, fetch: (_url, { headers }) => {
+      calls.push(headers.Authorization);
+      if (calls.length === 1) return new Promise(resolve => { releaseA = resolve; });
+      return Response.json({ id: 'b', email: 'b@example.invalid' });
+    } });
+    writer.writeAuthToken('session-a', true);
+    const old = tab.restoreSession();
+    await new Promise(setImmediate);
+    writer.writeAuthToken('session-b', true);
+    tab.storageChanged('livelife.auth.token');
+    const current = tab.restoreSession();
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['Bearer session-a', 'Bearer session-b']);
+    assert.equal((await current)?.id, 'b');
+
+    releaseA(Response.json({ id: 'a', email: 'a@example.invalid' }, { status }));
+    assert.equal(await old, null);
+    assert.equal(tab.readAuthToken(), 'session-b');
+    assert.equal(tab.authState.user?.id, 'b');
+    assert.equal(tab.authState.phase, 'ready');
+  }
+});
+
+test('storage changes verify the new session before background listeners can write on public pages', async () => {
+  for (const status of [200, 503]) {
+    const localStorage = storage();
+    const calls = [];
+    let finishVerification, operation;
+    const tab = setup({ localStorage, fetch: (_url, { method, headers }) => {
+      calls.push([method, headers.Authorization]);
+      if (method === 'GET') return new Promise(resolve => { finishVerification = resolve; });
+      return new Response(null, { status: 204 });
+    } });
+    tab.onAuthSessionChange(() => {
+      operation = tab.changePassword('synthetic-old', 'synthetic-new');
+    });
+    setup({ localStorage }).writeAuthToken('session-b', true);
+    tab.storageChanged('livelife.auth.token');
+    await new Promise(setImmediate);
+    const verification = ['GET', 'Bearer session-b'];
+    assert.deepEqual(calls, [verification]);
+    finishVerification(Response.json({ id: 'b', email: 'b@example.invalid' }, { status }));
+    if (status === 200) {
+      await operation;
+      assert.deepEqual(calls, [verification, ['POST', 'Bearer session-b']]);
+    } else {
+      await assert.rejects(operation, /尚未确认/);
+      assert.deepEqual(calls, [verification]);
+      assert.equal(tab.authState.phase, 'retryable');
+    }
+  }
 });

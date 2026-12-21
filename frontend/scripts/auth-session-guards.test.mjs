@@ -93,3 +93,130 @@ test('anonymous account requests never attach a stored credential', async () => 
   await f.sendEmailCode('synthetic@pku.edu.cn');
   assert.equal(headers.Authorization, undefined);
 });
+
+test('an older verification cannot finish or detach a new verification of the same token', async () => {
+  const first = deferred(), second = deferred();
+  let calls = 0;
+  const f = setup(() => (++calls === 1 ? first : second).promise);
+  f.writeAuthToken('session');
+  const previous = f.restoreSession();
+  await new Promise(setImmediate);
+  f.writeAuthToken('session');
+  const current = f.restoreSession();
+  await new Promise(setImmediate);
+  first.fulfil(json({}, 401));
+  assert.equal(await previous, null);
+  assert.equal(calls, 2);
+  assert.equal(f.readAuthToken(), 'session');
+  assert.equal(f.authState.phase, 'verifying');
+  assert.equal(f.restoreSession(), current);
+  second.fulfil(json({ id: 'a', email: 'a@example.invalid' }));
+  assert.equal((await current)?.id, 'a');
+  assert.equal(f.authState.phase, 'ready');
+});
+
+test('clearing the session while verification is pending prevents a late success from signing back in', async () => {
+  const gate = deferred();
+  const f = setup(() => gate.promise);
+  f.writeAuthToken('session-a');
+  const previous = f.restoreSession();
+  await new Promise(setImmediate);
+  f.clearSession();
+  gate.fulfil(json({ id: 'a', email: 'a@example.invalid' }));
+  assert.equal(await previous, null);
+  assert.equal(f.readAuthToken(), null);
+  assert.equal(f.authState.user, null);
+  assert.equal(f.authState.phase, 'anonymous');
+});
+
+test('a password change waiting for verification stays bound to the original session', async () => {
+  for (const outcome of ['verified', 'switched', 'cleared', 'expired']) {
+    const gate = deferred();
+    const calls = [];
+    const f = setup((url, { method, headers }) => {
+      calls.push([method, new URL(url).pathname, headers.Authorization]);
+      return method === 'GET' ? gate.promise : new Response(null, { status: 204 });
+    });
+    f.writeAuthToken('session-a');
+    const restore = f.restoreSession();
+    const change = f.changePassword('synthetic-old', 'synthetic-new');
+    await new Promise(setImmediate);
+    const verification = ['GET', '/auth/me', 'Bearer session-a'];
+    assert.deepEqual(calls, [verification]);
+    if (outcome === 'switched') f.writeAuthToken('session-b');
+    if (outcome === 'cleared') f.clearSession();
+    gate.fulfil(outcome === 'expired' ? json({}, 401) : json({ id: 'a', email: 'a@example.invalid' }));
+    if (outcome === 'verified') {
+      await change;
+      assert.deepEqual(calls, [verification, ['POST', '/auth/password', 'Bearer session-a']]);
+    } else {
+      await assert.rejects(change, /登录状态已变更/);
+      assert.deepEqual(calls, [verification], outcome);
+      assert.equal(f.readAuthToken(), outcome === 'switched' ? 'session-b' : null);
+    }
+    await restore;
+  }
+});
+
+test('deleting an account waits for GET /auth/me and never runs after verification fails', async () => {
+  const gate = deferred();
+  const methods = [];
+  const f = setup((_url, { method }) => {
+    methods.push(method);
+    return method === 'GET' ? gate.promise : new Response(null, { status: 204 });
+  });
+  f.writeAuthToken('session-a');
+  const restore = f.restoreSession();
+  const deletion = f.deleteAccount('synthetic-password');
+  await new Promise(setImmediate);
+  assert.deepEqual(methods, ['GET']);
+  gate.fulfil(json({}, 503));
+  await assert.rejects(deletion, /尚未确认/);
+  assert.equal(await restore, null);
+  assert.deepEqual(methods, ['GET']);
+  assert.equal(f.readAuthToken(), 'session-a');
+});
+
+test('offline, timeout and service failures block writes until a successful retry', async () => {
+  for (const failure of [
+    () => { throw new TypeError('offline'); },
+    () => { throw new DOMException('timeout', 'TimeoutError'); },
+    () => json({}, 503),
+  ]) {
+    const methods = [];
+    const f = setup((_url, { method }) => {
+      methods.push(method);
+      if (methods.length === 1) return failure();
+      if (method === 'GET') return json({ id: 'a', email: 'a@example.invalid' });
+      return new Response(null, { status: 204 });
+    });
+    f.writeAuthToken('session-a');
+    assert.equal(await f.restoreSession(), null);
+    assert.equal(f.authState.phase, 'retryable');
+    await assert.rejects(f.changePassword('synthetic-old', 'synthetic-new'), /尚未确认/);
+    await assert.rejects(f.deleteAccount('synthetic-password'), /尚未确认/);
+    assert.deepEqual(methods, ['GET']);
+    assert.equal(f.readAuthToken(), 'session-a');
+    assert.equal((await f.restoreSession())?.id, 'a');
+    assert.equal(f.authState.phase, 'ready');
+    await f.changePassword('synthetic-old', 'synthetic-new');
+    assert.deepEqual(methods, ['GET', 'GET', 'POST']);
+  }
+});
+
+test('an unusable verification response cannot enable protected writes', async () => {
+  for (const response of [
+    new Response(null, { status: 204 }), new Response('invalid json'),
+    json({ id: 'a' }), json({ id: '', email: 'a@example.invalid' }),
+  ]) {
+    let calls = 0;
+    const f = setup(() => { calls++; return response; });
+    f.writeAuthToken('session-a');
+    const result = await f.restoreSession();
+    assert.equal(f.authState.phase, 'retryable');
+    assert.equal(result, null);
+    assert.equal(f.readAuthToken(), 'session-a');
+    await assert.rejects(f.changePassword('synthetic-old', 'synthetic-new'), /尚未确认/);
+    assert.equal(calls, 1);
+  }
+});

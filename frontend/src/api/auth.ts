@@ -29,13 +29,15 @@ export function onAuthSessionChange(listener: () => void): () => void {
   return () => { sessionListeners.delete(listener); };
 }
 
-function invalidateIdentity(): void {
+function invalidateIdentity(source: 'local' | 'storage'): void {
   sessionStorage.removeItem('livelife.agent.session.v1');
   sessionStorage.removeItem('livelife.agent.session.v2');
   sessionStorage.removeItem('livelife.agent.session.v3');
   authState.user = null;
   authState.phase = 'anonymous';
   authState.revision += 1;
+  // 公共页也会在换号时同步通知，先让这些请求等待新凭据的验证。
+  if (source === 'storage' && readAuthToken()) void restoreSession();
   for (const listener of sessionListeners) listener();
 }
 
@@ -54,7 +56,7 @@ function authStorageKey(): string | null {
 window.addEventListener('storage', event => {
   const key = authStorageKey();
   if (key && event.storageArea === localStorage && (event.key === key || event.key === null)) {
-    invalidateIdentity();
+    invalidateIdentity('storage');
   }
 });
 
@@ -74,7 +76,7 @@ export function writeAuthToken(token: string | null, remember = false): void {
   } else if (token) {
     throw new Error('无法确认登录所属的测试环境，请刷新后重试。');
   }
-  invalidateIdentity();
+  invalidateIdentity('local');
 }
 
 function readToken(): string | null {
@@ -99,11 +101,15 @@ export class AuthRateLimitError extends Error {
   }
 }
 
-let pendingRestore: Promise<AuthUser | null> | null = null;
+let pendingRestore: {
+  token: string | null;
+  revision: number;
+  promise: Promise<AuthUser | null>;
+} | null = null;
 
-/** 正在确认或上次确认失败时，不发出其它账户请求，也不清除令牌。 */
+/** 等待正在进行的确认。上次确认失败时拒绝其它账户请求并保留令牌。 */
 export async function holdUntilConfirmed(): Promise<void> {
-  if (authState.phase === 'verifying' && pendingRestore) await pendingRestore;
+  if (authState.phase === 'verifying' && pendingRestore) await pendingRestore.promise;
   if (authState.phase === 'retryable' || authState.phase === 'verifying') {
     throw new Error('登录状态尚未确认，请重试。');
   }
@@ -115,9 +121,11 @@ async function request<T>(
   authenticated = false,
   method?: 'GET' | 'POST' | 'DELETE',
 ): Promise<T> {
-  if (authenticated && path !== '/auth/me') await holdUntilConfirmed();
   const token = authenticated ? readToken() : null;
   const revision = authState.revision;
+  const httpMethod = method ?? (body === undefined ? 'GET' : 'POST');
+  const verifyingSession = httpMethod === 'GET' && path === '/auth/me';
+  if (authenticated && !verifyingSession) await holdUntilConfirmed();
   await checkAndroidStatus();
   if (authenticated && (token !== readToken() || revision !== authState.revision)) throw new Error('登录状态已变更，请重试。');
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -127,7 +135,7 @@ async function request<T>(
   let response: Response;
   try {
     response = await fetch(apiUrl, {
-      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      method: httpMethod,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
@@ -201,9 +209,7 @@ export async function login(email: string, password: string, remember: boolean):
   return data.user;
 }
 
-async function restoreOnce(): Promise<AuthUser | null> {
-  const token = readToken();
-  const revision = authState.revision;
+async function restoreOnce(token: string | null, revision: number): Promise<AuthUser | null> {
   if (!token) {
     authState.phase = 'anonymous';
     return null;
@@ -212,6 +218,9 @@ async function restoreOnce(): Promise<AuthUser | null> {
   try {
     const user = await request<AuthUser>('/auth/me', undefined, true);
     if (token !== readToken() || revision !== authState.revision) return null;
+    if (typeof user?.id !== 'string' || !user.id.trim() || typeof user.email !== 'string' || !user.email.trim()) {
+      throw new Error('登录验证未返回有效的账户信息。');
+    }
     authState.user = user;
     authState.phase = 'ready';
     return user;
@@ -226,11 +235,15 @@ async function restoreOnce(): Promise<AuthUser | null> {
 }
 
 export function restoreSession(): Promise<AuthUser | null> {
-  if (pendingRestore) return pendingRestore;
-  const run = restoreOnce().finally(() => {
-    if (pendingRestore === run) pendingRestore = null;
+  const token = readToken();
+  const revision = authState.revision;
+  if (pendingRestore && pendingRestore.token === token && pendingRestore.revision === revision) {
+    return pendingRestore.promise;
+  }
+  const run = restoreOnce(token, revision).finally(() => {
+    if (pendingRestore?.promise === run) pendingRestore = null;
   });
-  pendingRestore = run;
+  pendingRestore = { token, revision, promise: run };
   return run;
 }
 
