@@ -45,7 +45,7 @@ VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev -- --port 8766
 | [#4 附近事情的树洞信息](https://github.com/TomoriKaho/Livelife/issues/4) | 当前附近列表使用信息系统结果，树洞来源尚未接入。 |
 | [#6 定位附近当日活动](https://github.com/TomoriKaho/Livelife/issues/6) | 应用启动后持续监听前台位置；地图订阅最近位置，以蓝点和精度范围显示当前位置，并在首次取得位置或用户点击定位时移到该位置附近。附近活动由信息接口提供，距离根据设备位置和地点坐标计算。 |
 | [#7 Agent 对话获取信息](https://github.com/TomoriKaho/Livelife/issues/7) | 通过底部导航进入 Agent 页面；独立信息 Demo 后端不提供 Agent 接口。 |
-| [#8 身份兴趣与个性推荐](https://github.com/TomoriKaho/Livelife/issues/8) | 当前按距离和显式筛选查询，猜你喜欢保留明确标注的演示推荐，尚未接入真实兴趣推荐。 |
+| [#8 身份兴趣与个性推荐](https://github.com/TomoriKaho/Livelife/issues/8) | “猜你喜欢”读取真实推荐 API（公开原文兴趣分类 + 已允许的偏好），模型失败或关闭个性化时回退通用候选，不再混入演示推荐。 |
 | [#13 设计页面划分](https://github.com/TomoriKaho/Livelife/issues/13) | 保留页面导航与五项 Tab；地图抽屉保留三个栏目、活动详情和来源链接。 |
 
 搜索覆盖本地已命名的校内建筑及当前附近查询返回的活动，不调用在线地理编码。活动标记来自返回结果。可在 2D 搜索并选中“百周年纪念讲堂”，再切到 3D 环绕查看外观。讲堂目前缺少可核对的楼层记录，活动展示到建筑一级。在同一场景中选择“第三教学楼”可展开已登记楼层，再选回讲堂即可查看整栋外观。

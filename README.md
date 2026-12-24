@@ -22,7 +22,7 @@
 
 ## 目录结构
 
-以下为当前主要目录；后端已包含可选数据库连接与[通用信息存储和内部查询服务](backend/app/services/content/README.md)，真实采集渠道、worker 和 iOS 工程后续接入。
+以下为当前主要目录；后端已包含账号、内容/活动、[通用信息存储与查询](backend/app/services/content/README.md)、采集导入（官网清单与公众号原文）、推荐/通知与检索 worker；iOS 工程后续接入。
 
 ```text
 Livelife/
