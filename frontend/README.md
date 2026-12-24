@@ -82,6 +82,14 @@ npm run map:prepare
 
 地图脚本读写 `src/assets/maps/`；下载会修改快照，普通页面演示和构建无需下载。当前没有独立格式或 lint 脚本。依赖、dist、`.env` 等忽略规则见 `frontend/.gitignore`；TypeScript 使用根目录 `tsconfig.json`（solution）引用 `tsconfig.app.json` / `tsconfig.node.json`，与 `vue-tsc -b` 一致；缓存位于 `node_modules/.tmp/` 或 `*.tsbuildinfo`，不应提交。
 
+### 页面按需加载与启动开销
+
+路由（`src/router/index.ts`）用 `import.meta.glob('../pages/*Page.vue')` 按需加载页面组件：首次进入某页时才请求该页分包。页面元数据仍由各 `*Page.vue` 的 `export const pageMeta` 维护，`scripts/page-meta.mjs` 的 `?page-meta` 虚拟模块只提取这份对象字面量供路由建表，不导入组件与依赖；`pageMeta` 因此必须是直接的对象字面量，不能引用其他变量。新增页面仍无需修改共享路由清单。
+
+- 分包加载超过 150 ms 才显示“页面加载中…”；失败或超过 20 s 显示“页面加载失败”和“重新加载”按钮（整页刷新重新请求）。同一文档内浏览器会缓存失败的模块请求，对同一地址再次 `import()` 不会重新发请求，所以重试由整页刷新完成。
+- 开发服务器下修改 `pageMeta` 会整页刷新；只改模板或组件仍走常规 HMR。
+- 验证：`node --test scripts/page-meta.test.mjs` 检查全部页面 `pageMeta` 可提取且 key/id 唯一；`npm run build:preview` 后入口 `assets/index-*.js` 约 50 kB，各页面为独立分包（`MapPage-*.js`、`CalendarPage-*.js`、`InterestsPage-*.js`、`MorePage-*.js` 等）。`#/calendar`、`#/interests`、`#/more` 路由直达只请求 `index`、公共分包与自身页面分包，不再加载 `CampusScene`（Three.js）、`campus.json` 和 `landscape`；地图是默认首页，其首屏仍需这些地图资源。
+
 ## 内部调试工具与构建模式
 
 同一份源码通过构建配置生成不同产物。代码分支负责协作，Vite mode 负责选择客户端构建配置，部署环境负责 API 配对；不为测试按钮维护独立的业务代码分支。
