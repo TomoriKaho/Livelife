@@ -2,7 +2,7 @@
  * 个人资料与兴趣标签请求：GET /profile/interests、GET /profile/me、PATCH /profile/me。
  * 服务端契约见 backend/app/api/profile/API.md；客户端行为见本目录 README.md。
  */
-import { authState, clearSession, readAuthToken, writeAuthToken } from './auth';
+import { authState, clearSession, holdUntilConfirmed, readAuthToken, writeAuthToken } from './auth';
 import { getApiBaseUrl } from '../platform/web';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
@@ -30,6 +30,12 @@ async function request<T>(
 ): Promise<ProfileResult<T>> {
   const revision = authState.revision;
   const sameSession = () => !token || (token === readAuthToken() && revision === authState.revision);
+  if (token) {
+    try { await holdUntilConfirmed(); }
+    catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : '登录状态尚未确认，请重试。' };
+    }
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
   try {

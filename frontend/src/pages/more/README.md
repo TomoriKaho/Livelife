@@ -144,6 +144,10 @@ await (await import('/scripts/profile.browser.mjs')).verifyPasswordForm();
 
 ## 网页登录往返与会话回归
 
+在 `frontend/` 执行 `node --test scripts/auth-throttle.test.mjs scripts/auth-session-guards.test.mjs`。脚本使用内存存储和替身接口，检查等待中的改密或注销请求、迟到的验证结果及临时故障后的重试。断网、超时或服务异常后，应保留登录凭据，重试验证成功后才允许写入。
+
+网页换号回归时，保持 A 的登录验证请求未返回，在另一标签页切换到记住登录的 B。“我的”应在首次恢复时显示 B 的资料，无需手动重试。随后放行 A 的旧响应，确认用户仍为 B，原账号排队中的操作没有借用 B 的身份发送。在日历页重复换号，确认 B 验证成功前没有通知同步请求。
+
 在独立、已挂载的 Vite 日历页运行 `verifyGuestState()`、`verifyAccountPanels()`、`verifyAccountRestoration()`（均从 `/scripts/profile.browser.mjs` 导入）。分别覆盖四种直达面板、取消/浏览器返回不循环、资料加载后初始化、所有受保护面板的会话失效、A/B 迟到响应、空简介和 `503` 恢复重试。`node --test scripts/auth-return.test.mjs scripts/profile-editor.test.mjs` 检查返回白名单与编辑器代次。替身脚本不访问真实账号。
 
 真实后端使用独立开发库中的账号：在320px/390px从四种游客面板登录，确认返回原目标、编辑器使用服务端资料；退出后回游客首页且不能看到原账号内容。新账号从收藏入口注册，完成或跳过引导后仍回收藏；引导读取失败时可返回“我的”稍后设置，不伪报已完成引导。另检查账号空资料、离页/换号后的旧响应、`401` 与断网/`5xx` 的不同处理。帮助和账户面板中的设备定位开关始终可用，不因进入页面修改定位偏好。

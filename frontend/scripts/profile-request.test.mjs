@@ -12,7 +12,7 @@ function setup(fetch, status = async () => {}) {
   const exports = {}, authState = { revision: 0 }; let token = 'a', clears = 0;
   vm.runInNewContext(code, { exports, AbortController, setTimeout, clearTimeout, fetch,
     require(name) {
-      if (name === './auth') return { authState, readAuthToken: () => token, writeAuthToken() {}, clearSession() { clears++; token = null; authState.revision++; } };
+      if (name === './auth') return { authState, readAuthToken: () => token, holdUntilConfirmed: async () => {}, writeAuthToken() {}, clearSession() { clears++; token = null; authState.revision++; } };
       if (name === '../platform/web') return { getApiBaseUrl: () => 'https://synthetic.invalid' };
       if (name === '../platform/android-config') return { checkAndroidStatus: status };
       if (name === '../platform/runtime-config') return { previewState: { enabled: false } };

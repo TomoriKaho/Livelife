@@ -15,7 +15,13 @@ interface AuthSession {
   user: AuthUser;
 }
 
-export const authState = reactive<{ user: AuthUser | null; revision: number }>({ user: null, revision: 0 });
+export type SessionPhase = 'anonymous' | 'verifying' | 'ready' | 'retryable';
+
+export const authState = reactive<{ user: AuthUser | null; revision: number; phase: SessionPhase }>({
+  user: null,
+  revision: 0,
+  phase: 'anonymous',
+});
 
 const sessionListeners = new Set<() => void>();
 export function onAuthSessionChange(listener: () => void): () => void {
@@ -23,12 +29,15 @@ export function onAuthSessionChange(listener: () => void): () => void {
   return () => { sessionListeners.delete(listener); };
 }
 
-function invalidateIdentity(): void {
+function invalidateIdentity(source: 'local' | 'storage'): void {
   sessionStorage.removeItem('livelife.agent.session.v1');
   sessionStorage.removeItem('livelife.agent.session.v2');
   sessionStorage.removeItem('livelife.agent.session.v3');
   authState.user = null;
+  authState.phase = 'anonymous';
   authState.revision += 1;
+  // 公共页也会在换号时同步通知，先让这些请求等待新凭据的验证。
+  if (source === 'storage' && readAuthToken()) void restoreSession();
   for (const listener of sessionListeners) listener();
 }
 
@@ -47,7 +56,7 @@ function authStorageKey(): string | null {
 window.addEventListener('storage', event => {
   const key = authStorageKey();
   if (key && event.storageArea === localStorage && (event.key === key || event.key === null)) {
-    invalidateIdentity();
+    invalidateIdentity('storage');
   }
 });
 
@@ -67,7 +76,7 @@ export function writeAuthToken(token: string | null, remember = false): void {
   } else if (token) {
     throw new Error('无法确认登录所属的测试环境，请刷新后重试。');
   }
-  invalidateIdentity();
+  invalidateIdentity('local');
 }
 
 function readToken(): string | null {
@@ -77,6 +86,7 @@ function readToken(): string | null {
 function saveSession(data: AuthSession, remember: boolean): void {
   writeAuthToken(data.access_token, remember);
   authState.user = data.user;
+  authState.phase = 'ready';
 }
 
 export function clearSession(): void {
@@ -91,6 +101,20 @@ export class AuthRateLimitError extends Error {
   }
 }
 
+let pendingRestore: {
+  token: string | null;
+  revision: number;
+  promise: Promise<AuthUser | null>;
+} | null = null;
+
+/** 等待正在进行的确认。上次确认失败时拒绝其它账户请求并保留令牌。 */
+export async function holdUntilConfirmed(): Promise<void> {
+  if (authState.phase === 'verifying' && pendingRestore) await pendingRestore.promise;
+  if (authState.phase === 'retryable' || authState.phase === 'verifying') {
+    throw new Error('登录状态尚未确认，请重试。');
+  }
+}
+
 async function request<T>(
   path: string,
   body?: unknown,
@@ -99,6 +123,9 @@ async function request<T>(
 ): Promise<T> {
   const token = authenticated ? readToken() : null;
   const revision = authState.revision;
+  const httpMethod = method ?? (body === undefined ? 'GET' : 'POST');
+  const verifyingSession = httpMethod === 'GET' && path === '/auth/me';
+  if (authenticated && !verifyingSession) await holdUntilConfirmed();
   await checkAndroidStatus();
   if (authenticated && (token !== readToken() || revision !== authState.revision)) throw new Error('登录状态已变更，请重试。');
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -108,7 +135,7 @@ async function request<T>(
   let response: Response;
   try {
     response = await fetch(apiUrl, {
-      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      method: httpMethod,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
@@ -182,20 +209,42 @@ export async function login(email: string, password: string, remember: boolean):
   return data.user;
 }
 
-export async function restoreSession(): Promise<AuthUser | null> {
-  const token = readToken();
-  const revision = authState.revision;
-  if (!token) return null;
+async function restoreOnce(token: string | null, revision: number): Promise<AuthUser | null> {
+  if (!token) {
+    authState.phase = 'anonymous';
+    return null;
+  }
+  authState.phase = 'verifying';
   try {
     const user = await request<AuthUser>('/auth/me', undefined, true);
     if (token !== readToken() || revision !== authState.revision) return null;
+    if (typeof user?.id !== 'string' || !user.id.trim() || typeof user.email !== 'string' || !user.email.trim()) {
+      throw new Error('登录验证未返回有效的账户信息。');
+    }
     authState.user = user;
+    authState.phase = 'ready';
     return user;
   } catch {
     // request() clears only a confirmed 401. Network/configuration/5xx failures
     // must retain the credential so the page can retry restoring this session.
+    if (token === readToken() && revision === authState.revision) {
+      authState.phase = readToken() ? 'retryable' : 'anonymous';
+    }
     return null;
   }
+}
+
+export function restoreSession(): Promise<AuthUser | null> {
+  const token = readToken();
+  const revision = authState.revision;
+  if (pendingRestore && pendingRestore.token === token && pendingRestore.revision === revision) {
+    return pendingRestore.promise;
+  }
+  const run = restoreOnce(token, revision).finally(() => {
+    if (pendingRestore?.promise === run) pendingRestore = null;
+  });
+  pendingRestore = { token, revision, promise: run };
+  return run;
 }
 
 export async function logout(): Promise<void> {

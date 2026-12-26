@@ -29,7 +29,7 @@ function finishStartupSplash() {
 
 async function startApp() {
   await configReady;
-  await restoreSession();
+  const restoring = restoreSession();
   await restoreAppearance();
   const app = createApp(App).use(router).use(createSketchPlugin());
   app.mount('#app');
@@ -37,6 +37,7 @@ async function startApp() {
   await router.isReady();
   await nextTick();
   requestAnimationFrame(() => requestAnimationFrame(finishStartupSplash));
+  void restoring;
 }
 
 void startApp().catch(() => {

@@ -1,4 +1,4 @@
-import { readAuthToken, clearSession } from './auth';
+import { holdUntilConfirmed, readAuthToken, clearSession } from './auth';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
 import { getApiBaseUrl } from '../platform/web';
@@ -35,6 +35,7 @@ function validItem(item: FavoriteItem) {
 async function request(path: string, method = 'GET', body?: unknown): Promise<unknown> {
   const token = readAuthToken();
   if (!token) throw new Error('请先登录后使用收藏。');
+  await holdUntilConfirmed();
   await checkAndroidStatus();
   if (token !== readAuthToken()) throw new Error('登录状态已变更，请重试。');
   if (previewState.enabled && !previewState.config) throw new Error(previewState.error || '测试配置不可用。');

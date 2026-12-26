@@ -1,4 +1,4 @@
-import { authState, clearSession, readAuthToken } from './auth';
+import { authState, clearSession, holdUntilConfirmed, readAuthToken } from './auth';
 import { getApiBaseUrl } from '../platform/web';
 import { checkAndroidStatus } from '../platform/android-config';
 import { previewState } from '../platform/runtime-config';
@@ -23,6 +23,7 @@ export async function personalRequest<T>(path: string, method = 'GET', body?: un
   const revision = authState.revision;
   const sameSession = () => token === readAuthToken() && revision === authState.revision;
   if (!anonymous && !token) throw new Error('请先登录，再使用此功能。');
+  if (!anonymous) await holdUntilConfirmed();
   await checkAndroidStatus();
   if (!sameSession()) throw new Error('登录账号已变更，请重新加载。');
   if (previewState.enabled && !previewState.config) throw new Error(previewState.error || '测试配置不可用。');
