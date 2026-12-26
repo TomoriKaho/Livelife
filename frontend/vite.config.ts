@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import { pageMetaPlugin } from './scripts/page-meta.mjs';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
@@ -11,6 +12,7 @@ export default defineConfig({
   mode: process.env.VITE_WEB_PREVIEW === 'true' ? 'preview' : undefined,
   plugins: [
     vue(),
+    pageMetaPlugin(),
     {
       name: 'validate-internal-tools',
       configResolved(config) {
